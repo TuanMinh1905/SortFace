@@ -1,0 +1,17 @@
+{
+  "name": "sortface",
+  "version": "1.0.0",
+  "description": "Ung dung phan loai anh va video theo khuon mat",
+  "main": "electron/main.js",
+  "scripts": {
+    "dev:backend": ".venv\\Scripts\\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8765",
+    "dev:frontend": "npm --prefix frontend run dev",
+    "build:frontend": "npm --prefix frontend run build",
+    "start": "npm run build:frontend && electron .",
+    "dev:electron": "electron . --dev"
+  },
+  "devDependencies": {
+    "electron": "^33.2.0"
+  }
+}
+

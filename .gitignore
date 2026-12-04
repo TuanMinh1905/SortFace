@@ -1,0 +1,25 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+backend/models/*.onnx
+backend/data/
+
+# Node & Frontend
+node_modules/
+frontend/node_modules/
+frontend/dist/
+electron/dist/
+
+# Logs & OS
+*.log
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# IDE
+.vscode/
+.idea/
+
