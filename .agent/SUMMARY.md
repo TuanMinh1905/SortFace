@@ -20,8 +20,8 @@ SortFace la ung dung Desktop (Electron + React + Python FastAPI chay local) dung
   - `rules/code-rules.md`: Chuan kien truc, UI/UX va xu ly file an toan.
 - `backend/`
   - `main.py`: FastAPI server (port `8765`), cung cap API quet nen (`/api/scan/start`, `/api/scan/status/{job_id}`, `/api/scan/cancel/{job_id}`), gom lai tuc thi (`/api/session/recluster`), phat media & anh thu nho (`/api/media/file`, `/api/media/thumb/{thumb_id}`), thuc thi Move (`/api/execute/move`), lich su & Undo (`/api/history`, `/api/history/{tx_id}/undo`), mo Windows Explorer (`/api/open-folder`).
-  - `services/model_manager.py`: Tu dong tai va kiem tra 2 mo hinh ONNX (`face_detection_yunet_2023mar.onnx`, `face_recognition_sface_2021dec.onnx`) vao `backend/models/`.
-  - `services/face_engine.py`: Nhan dien khuon mat (OpenCV YuNet + SFace), loc mo bang Laplacian, quet nhieu khung hinh video, gom cum theo cosine similarity.
+  - `services/model_manager.py`: Tu dong tai va kiem tra 2 mo hinh ONNX (`face_detection_yunet_2023mar.onnx` va `w600k_r50.onnx` - ArcFace ResNet50 512 chieu) vao `backend/models/`.
+  - `services/face_engine.py`: Nhan dien khuon mat (OpenCV YuNet 5-point landmarks + ArcFace ResNet50 512-D qua ONNX Runtime), loc goc mat nhin thang (frontalness), loc mo bang Laplacian, chon top 5 khung hinh sach nhat trong video, va gom nhom bang **Complete-Linkage (Kiem tra cheo chat)** triet tieu hieu ung qua cau tuyet (nguong mac dinh `0.46`, dai thanh truot `0.34 - 0.68`).
   - `services/file_ops.py`: Thuc thi Move an toan, luu lich su va Undo.
   - `test_smoke.py`: Bo kiem thu tu dong end-to-end.
 - `frontend/`
@@ -42,4 +42,4 @@ SortFace la ung dung Desktop (Electron + React + Python FastAPI chay local) dung
 - Build giao dien: `npm run build:frontend`.
 
 ## 4. Trang thai hien tai
-- Da hoan thanh phien ban dau tien day du tinh nang, da kiem thu pass toan bo Backend + build Frontend thanh cong va push len `https://github.com/TuanMinh1905/SortFace.git` (nhanh `main`).
+- Phien ban 2.0: Da nang cap len ArcFace ResNet50 (512-D) + loc goc mat nhin thang + gom nhom Complete-Linkage chong gop nham; da cap nhat Quy tac tren giao dien, build Frontend, kiem thu pass toan bo Backend va push len `https://github.com/TuanMinh1905/SortFace.git` (nhanh `main`).

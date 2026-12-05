@@ -11,8 +11,9 @@ export const RULES_CONTENT = {
       "Đây là khu vực làm việc chính của SortFace. Bạn dán đường dẫn thư mục chứa ảnh/video, để AI phân tích khuôn mặt, xem trước kết quả gom nhóm, chỉnh sửa lại nếu cần rồi mới thực hiện Di chuyển (Move) file thật trên ổ cứng.",
     rules: [
       "Hệ thống tự động quét tất cả ảnh và video trong thư mục nguồn, bao gồm cả các thư mục con bên trong.",
-      "Ảnh/video có đúng 1 khuôn mặt rõ ràng sẽ được gom vào Folder 1, Folder 2, Folder 3...",
-      "Tất cả các trường hợp đặc biệt (ảnh/video có từ 2 người trở lên, không có khuôn mặt, mặt bị mờ hoặc AI không chắc chắn) đều được gom hết vào thư mục DontSure.",
+      "Hệ thống dùng mô hình AI chuyên dụng ArcFace ResNet50 (512 chiều) kết hợp thuật toán Kiểm tra chéo chặt (Complete-Linkage) để phân biệt chính xác cả ảnh/video có makeup hoặc filter.",
+      "Ảnh/video có đúng 1 khuôn mặt nhìn thẳng, rõ nét sẽ được gom vào Folder 1, Folder 2, Folder 3...",
+      "Tất cả các trường hợp đặc biệt (ảnh/video có từ 2 người trở lên, không có khuôn mặt, mặt quay ngang quá mạnh, bị che mặt hoặc mờ) đều được gom hết vào thư mục DontSure.",
       "File gốc CHƯA bị thay đổi gì trong bước Quét và Xem trước. Chỉ khi bạn bấm 'Thực thi Di chuyển (Move)' và xác nhận đủ 2 lần thì file mới được di chuyển thật.",
     ],
     steps: [
@@ -47,7 +48,7 @@ export const RULES_CONTENT = {
       "Nơi nhập đường dẫn thư mục, điều chỉnh độ khắt khe khi gom mặt, theo dõi tiến trình quét và quản lý danh sách các thư mục kết quả (Folder 1, Folder 2..., DontSure).",
     rules: [
       "Thư mục đích (Output): Nếu để trống, các thư mục kết quả sẽ được tạo NGAY BÊN TRONG thư mục nguồn.",
-      "Thanh trượt 'Độ khắt khe gom mặt': Kéo cao hơn (ví dụ 0.45) thì AI đòi hỏi khuôn mặt phải rất giống mới gộp chung; kéo thấp hơn (ví dụ 0.32) thì AI gộp rộng rãi hơn. Sau khi quét xong, bạn có thể đổi thanh trượt và bấm 'Gom lại ngay' mà không cần quét lại video.",
+      "Thanh trượt 'Độ khắt khe gom mặt' (mặc định 0.46 cho ArcFace 512-D): Kéo cao hơn (0.50 - 0.58) để tách cực chặt tránh gộp nhầm; kéo thấp hơn (0.38 - 0.43) nếu cùng 1 người nhưng đổi kiểu trang điểm/ánh sáng bị tách ra 2 folder. Sau khi quét xong, bạn có thể đổi thanh trượt và bấm 'Gom lại ngay' trong 1 giây mà không cần quét lại video.",
       "Gộp nhóm: Tick vào ô vuông bên cạnh từ 2 nhóm trở lên để bật nút 'Gộp nhóm' (yêu cầu xác nhận 2 lần).",
       "Kéo thanh ngăn bên phải khung này để phóng to hoặc thu nhỏ độ rộng theo ý thích.",
     ],

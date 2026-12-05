@@ -1,7 +1,7 @@
 # Rule Code cua Du an SortFace
 
 ## 1. Kien truc tong the
-- `backend/`: Python FastAPI server xu ly quet thu muc, tach khung hinh video, nhan dien & gom nhom khuon mat (OpenCV YuNet + SFace), xem truoc media, thuc thi Move va luu lich su Undo.
+- `backend/`: Python FastAPI server xu ly quet thu muc, tach khung hinh video, nhan dien & gom nhom khuon mat (OpenCV YuNet + ArcFace ResNet50 512-D qua ONNX Runtime + Complete-Linkage), xem truoc media, thuc thi Move va luu lich su Undo.
 - `frontend/`: Giao dien Web (React + Vite) hien dai, chay doc lap tren trinh duyet hoac ben trong cua so Electron.
 - `electron/`: Lop boc Desktop App (Electron) tu dong khoi dong backend Python, mo cua so ung dung va cung cap hop thoai chon thu muc goc cua Windows.
 - `.agent/`: Chua quy tac lam viec, quy tac code va file `SUMMARY.md`.

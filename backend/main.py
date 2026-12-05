@@ -38,8 +38,8 @@ SCAN_JOBS: dict[str, dict[str, Any]] = {}
 
 class ScanRequest(BaseModel):
     source_dir: str
-    similarity_threshold: float = 0.38
-    min_confidence: float = 0.78
+    similarity_threshold: float = 0.46
+    min_confidence: float = 0.80
 
 
 class ReclusterRequest(BaseModel):
@@ -120,7 +120,8 @@ def health():
     return {
         "ok": True,
         "models_ready": models_ready(),
-        "version": "1.0.0",
+        "engine": "ArcFace ResNet50 (512-D)",
+        "version": "2.0.0",
     }
 
 

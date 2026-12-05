@@ -53,7 +53,7 @@ export default function App() {
   // Thong so quet
   const [sourceDir, setSourceDir] = useState("");
   const [outputDir, setOutputDir] = useState("");
-  const [similarity, setSimilarity] = useState(0.38);
+  const [similarity, setSimilarity] = useState(0.46);
   const [jobId, setJobId] = useState(null);
   const [scanState, setScanState] = useState({
     status: "idle",
@@ -294,7 +294,7 @@ export default function App() {
       const res = await api.startScan({
         source_dir: trimmed,
         similarity_threshold: similarity,
-        min_confidence: 0.78,
+        min_confidence: 0.8,
       });
       setJobId(res.job_id);
     } catch (err) {
@@ -647,7 +647,7 @@ export default function App() {
 
         <div className="topbar-right">
           <span className={`status-dot ${backendReady ? "online" : "offline"}`}>
-            {backendReady ? (modelsReady ? "AI Sẵn sàng" : "Backend Sẵn sàng") : "Đang kết nối Backend..."}
+            {backendReady ? (modelsReady ? "ArcFace 512-D Sẵn sàng" : "Backend Sẵn sàng") : "Đang kết nối Backend..."}
           </span>
 
           <button
@@ -776,8 +776,8 @@ export default function App() {
                     </div>
                     <input
                       type="range"
-                      min="0.28"
-                      max="0.54"
+                      min="0.34"
+                      max="0.68"
                       step="0.01"
                       value={similarity}
                       onChange={(e) => setSimilarity(parseFloat(e.target.value))}
