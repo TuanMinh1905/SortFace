@@ -8,8 +8,8 @@ Sau moi task quan trong hoan thanh, AI/Developer PHAI luon tuan thu va dap ung d
 - **Khong tu tien xoa comment cua nguoi dung**: Khi lam task moi, tuyet doi khong duoc tu y xoa cac comment do nguoi dung viet trong code. Neu comment do bat buoc phai xoa vi nam trong file hoac doan code can xoa/thay the hoan toan, PHAI hoi y kien nguoi dung truoc khi xoa.
 
 ## 2. Tao va cap nhat file Summary
-- File `.agent/SUMMARY.md` phai luon duoc cap nhat sau moi task quan trong.
-- Muc dich: Khi mo mot cuoc tro chuyen (Conversation) moi, chi can doc `.agent/SUMMARY.md` la hieu ro kien truc, luong du lieu, tinh nang da lam va trang thai hien tai cua he thong.
+- File `doc/SUMMARY.md` phai luon duoc cap nhat sau moi task quan trong (thu muc `doc/` la noi chua Summary va cac tai lieu markdown, bao gom `doc/4Note/`).
+- Muc dich: Khi mo mot cuoc tro chuyen (Conversation) moi, chi can doc `doc/SUMMARY.md` la hieu ro kien truc, luong du lieu, tinh nang da lam va trang thai hien tai cua he thong.
 
 ## 3. Tao va luon cap nhat Quy tac cua tung Tab va Container ngay tren giao dien
 - Moi Tab va moi Container lon tren giao dien Web/Electron PHAI co mot nut nho gon ("Quy tac" / bieu tuong `?`) de khong chiem dien tich.

@@ -18,6 +18,14 @@ from backend.services.face_engine import (
 )
 from backend.services.file_ops import execute_move, get_history, undo_transaction
 from backend.services.model_manager import models_ready
+from backend.services.session_store import (
+    clear_raw_scan,
+    has_raw_scan,
+    load_raw_scan,
+    load_session,
+    save_raw_scan,
+    save_session,
+)
 
 app = FastAPI(title="SortFace Local API", version="1.0.0")
 
@@ -57,6 +65,19 @@ class OpenFolderRequest(BaseModel):
     path: str
 
 
+class SessionSaveRequest(BaseModel):
+    source_dir: Optional[str] = None
+    output_dir: Optional[str] = None
+    similarity: Optional[float] = None
+    job_id: Optional[str] = None
+    scan_state: Optional[dict[str, Any]] = None
+    groups: Optional[list[dict[str, Any]]] = None
+    active_group_id: Optional[str] = None
+    preview_file_id: Optional[str] = None
+    last_move_result: Optional[dict[str, Any]] = None
+    clear_raw: bool = False
+
+
 def _run_scan_job(job_id: str, req: ScanRequest):
     job = SCAN_JOBS[job_id]
     try:
@@ -78,6 +99,25 @@ def _run_scan_job(job_id: str, req: ScanRequest):
                 {"id": "dont_sure", "name": "DontSure", "is_dont_sure": True, "avatar": "", "items": []}
             ]
             job["raw_items"] = []
+            save_raw_scan(job_id, req.source_dir, [])
+            save_session(
+                {
+                    "source_dir": req.source_dir,
+                    "similarity": req.similarity_threshold,
+                    "job_id": job_id,
+                    "scan_state": {
+                        "status": job["status"],
+                        "message": job["message"],
+                        "total": job["total"],
+                        "processed": job["processed"],
+                        "current_file": job["current_file"],
+                    },
+                    "groups": job["groups"],
+                    "active_group_id": "dont_sure",
+                    "preview_file_id": None,
+                    "last_move_result": None,
+                }
+            )
             return
 
         job["status"] = "scanning"
@@ -110,6 +150,28 @@ def _run_scan_job(job_id: str, req: ScanRequest):
         job["groups"] = groups
         job["status"] = "done"
         job["message"] = f"Hoan tat! Da phan tich {len(analyzed_items)} file thanh {max(0, len(groups) - 1)} nhom nguoi va DontSure."
+
+        first_group = next((g for g in groups if g.get("items")), None) or (groups[0] if groups else None)
+        first_preview_id = first_group["items"][0]["id"] if first_group and first_group.get("items") else None
+        save_raw_scan(job_id, req.source_dir, analyzed_items)
+        save_session(
+            {
+                "source_dir": req.source_dir,
+                "similarity": req.similarity_threshold,
+                "job_id": job_id,
+                "scan_state": {
+                    "status": job["status"],
+                    "message": job["message"],
+                    "total": job["total"],
+                    "processed": job["processed"],
+                    "current_file": job["current_file"],
+                },
+                "groups": groups,
+                "active_group_id": first_group["id"] if first_group else None,
+                "preview_file_id": first_preview_id,
+                "last_move_result": None,
+            }
+        )
     except Exception as exc:
         job["status"] = "error"
         job["message"] = f"Loi khi quet: {str(exc)}"
@@ -132,6 +194,7 @@ def start_scan(req: ScanRequest):
         raise HTTPException(status_code=400, detail="Duong dan thu muc khong hop le hoac khong ton tai.")
 
     req.source_dir = src
+    save_session({"source_dir": src, "similarity": req.similarity_threshold})
     job_id = uuid.uuid4().hex[:10]
     SCAN_JOBS[job_id] = {
         "job_id": job_id,
@@ -180,10 +243,60 @@ def cancel_scan(job_id: str):
 def recluster(req: ReclusterRequest):
     job = SCAN_JOBS.get(req.job_id)
     if not job or not job.get("raw_items"):
+        restored = load_raw_scan(expected_job_id=req.job_id)
+        if restored and restored.get("raw_items"):
+            job = {
+                "job_id": req.job_id,
+                "source_dir": restored.get("source_dir", ""),
+                "status": "done",
+                "message": "",
+                "total": len(restored["raw_items"]),
+                "processed": len(restored["raw_items"]),
+                "current_file": "",
+                "cancelled": False,
+                "groups": [],
+                "raw_items": restored["raw_items"],
+            }
+            SCAN_JOBS[req.job_id] = job
+    if not job or not job.get("raw_items"):
         raise HTTPException(status_code=404, detail="Chua co du lieu phien quet de gom nhom lai.")
     groups = cluster_items(job["raw_items"], similarity_threshold=req.similarity_threshold)
     job["groups"] = groups
+    save_session({"similarity": req.similarity_threshold, "groups": groups})
     return {"groups": groups}
+
+
+@app.get("/api/session/latest")
+def get_latest_session():
+    session = load_session()
+    scan_status_val = session.get("scan_state", {}).get("status")
+    job_id = session.get("job_id")
+    if scan_status_val in {"queued", "preparing", "discovering", "scanning", "clustering"} and job_id not in SCAN_JOBS:
+        session["scan_state"] = {
+            "status": "idle",
+            "message": "",
+            "total": 0,
+            "processed": 0,
+            "current_file": "",
+        }
+    has_raw = bool(
+        job_id
+        and (
+            bool(SCAN_JOBS.get(job_id, {}).get("raw_items"))
+            or has_raw_scan(job_id)
+        )
+    )
+    session["has_raw_scan"] = has_raw
+    return session
+
+
+@app.post("/api/session/latest")
+def update_latest_session(req: SessionSaveRequest):
+    data = req.model_dump(exclude_unset=True, exclude={"clear_raw"})
+    if req.clear_raw:
+        clear_raw_scan()
+    saved = save_session(data)
+    return {"ok": True, "session": saved}
 
 
 @app.get("/api/media/thumb/{thumb_id}")

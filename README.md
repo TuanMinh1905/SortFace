@@ -1,6 +1,6 @@
 # SortFace
 
-Ứng dụng Desktop (Electron + React + Python OpenCV YuNet/SFace) giúp quét thư mục ảnh & video (bao gồm cả thư mục con), phân tích khuôn mặt và gom nhóm thành các thư mục `Folder 1`, `Folder 2`, ... và `DontSure`.
+Ứng dụng Desktop (Electron + React + Python OpenCV YuNet + ArcFace ResNet50 512-D) giúp quét thư mục ảnh & video (bao gồm cả thư mục con), phân tích khuôn mặt và gom nhóm thành các thư mục `Folder 1`, `Folder 2`, ... và `DontSure`.
 
 ## Tính năng chính
 - **Quét đệ quy ảnh & video**: Dán đường dẫn thư mục hoặc chọn trực tiếp từ Windows.
@@ -13,6 +13,8 @@
 - **An toàn tuyệt đối**:
   - Mọi thay đổi quan trọng đều có **xác nhận 2 lần**.
   - Lưu lịch sử đầy đủ và hỗ trợ **Hoàn tác (Undo)** trả file về đúng vị trí ban đầu.
+- **Lưu giữ phiên làm việc gần nhất**: Tự động lưu lại Data Input (thư mục nguồn, thư mục đích, độ khắt khe) và toàn bộ danh sách nhóm xem trước để khi tắt app và mở lại vẫn tiếp tục làm việc mà không phải nhập lại từ đầu.
+- **Tài liệu hệ thống (`doc/`)**: Tổng hợp kiến trúc tại `doc/SUMMARY.md` và ghi chú tại `doc/4Note/`.
 - **Giao diện linh hoạt**:
   - 3 khung lớn có thể kéo giãn độ rộng tự do và tự co giãn Responsive.
   - Nút **Quy tắc & Hướng dẫn** nhỏ gọn đặt ngay trên từng Tab và từng Khung.

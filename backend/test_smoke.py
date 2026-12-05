@@ -13,6 +13,8 @@ if str(ROOT_DIR) not in sys.path:
 
 from backend.services.face_engine import FaceEngine, cluster_items, discover_media_files
 from backend.services.file_ops import execute_move, undo_transaction
+from backend.services import session_store
+import backend.main as backend_main
 
 
 def main():
@@ -67,6 +69,80 @@ def main():
         assert f1.exists() and f2.exists() and f3.exists()
         assert not (tmp / "Folder 1").exists()
         print(f"6. Undo OK: restored {undone['restored_count']} files and cleaned empty folders")
+
+        # 7. Kiem thu luu giu Data Input, phien lam viec gan nhat va recluster sau khi khoi dong lai
+        sess_tmp = tmp / "session_data"
+        sess_tmp.mkdir()
+        orig_paths = (
+            session_store.DATA_DIR,
+            session_store.SESSION_FILE,
+            session_store.RAW_ITEMS_FILE,
+            session_store.EMBEDDINGS_FILE,
+        )
+        orig_jobs = dict(backend_main.SCAN_JOBS)
+        try:
+            session_store.DATA_DIR = sess_tmp
+            session_store.SESSION_FILE = sess_tmp / "last_session.json"
+            session_store.RAW_ITEMS_FILE = sess_tmp / "last_scan_raw.json"
+            session_store.EMBEDDINGS_FILE = sess_tmp / "last_scan_embeddings.npz"
+
+            saved = session_store.save_session(
+                {
+                    "source_dir": str(tmp),
+                    "output_dir": str(tmp / "out"),
+                    "similarity": 0.52,
+                    "job_id": "job_test_1",
+                    "groups": groups,
+                    "active_group_id": "folder_1",
+                }
+            )
+            assert saved["source_dir"] == str(tmp)
+            assert saved["similarity"] == 0.52
+
+            loaded = session_store.load_session()
+            assert loaded["output_dir"] == str(tmp / "out")
+            assert loaded["active_group_id"] == "folder_1"
+
+            session_store.save_raw_scan("job_test_1", str(tmp), mock_items)
+            assert session_store.has_raw_scan("job_test_1") is True
+            raw_loaded = session_store.load_raw_scan("job_test_1")
+            assert raw_loaded is not None and len(raw_loaded["raw_items"]) == 3
+            assert np.allclose(raw_loaded["raw_items"][0]["embedding"], eA)
+
+            # Gia lap tat app va mo lai (SCAN_JOBS rong) roi goi /api/session/latest va /api/session/recluster
+            backend_main.SCAN_JOBS.clear()
+            latest = backend_main.get_latest_session()
+            assert latest["source_dir"] == str(tmp)
+            assert latest["has_raw_scan"] is True
+
+            post_res = backend_main.update_latest_session(
+                backend_main.SessionSaveRequest(
+                    source_dir=str(tmp),
+                    output_dir=str(tmp / "out_2"),
+                    similarity=0.50,
+                    job_id="job_test_1",
+                )
+            )
+            assert post_res["ok"] is True
+            assert post_res["session"]["output_dir"] == str(tmp / "out_2")
+
+            reclustered = backend_main.recluster(
+                backend_main.ReclusterRequest(job_id="job_test_1", similarity_threshold=0.46)
+            )
+            assert len([g for g in reclustered["groups"] if not g["is_dont_sure"]]) == 2
+
+            session_store.clear_raw_scan()
+            assert session_store.has_raw_scan("job_test_1") is False
+            print("7. Session persistence & restart recluster OK!")
+        finally:
+            (
+                session_store.DATA_DIR,
+                session_store.SESSION_FILE,
+                session_store.RAW_ITEMS_FILE,
+                session_store.EMBEDDINGS_FILE,
+            ) = orig_paths
+            backend_main.SCAN_JOBS.clear()
+            backend_main.SCAN_JOBS.update(orig_jobs)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
         hist_path = ROOT_DIR / "backend" / "data" / "history.json"

@@ -37,6 +37,12 @@ export const api = {
     }),
   getHistory: () => request("/api/history"),
   undoHistory: (txId) => request(`/api/history/${txId}/undo`, { method: "POST" }),
+  getLatestSession: () => request("/api/session/latest"),
+  saveLatestSession: (payload) =>
+    request("/api/session/latest", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   openFolder: (folderPath) =>
     request("/api/open-folder", {
       method: "POST",

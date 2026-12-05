@@ -30,6 +30,24 @@ import { RuleButton } from "./components/RuleButton";
 import { ShortcutsModal } from "./components/ShortcutsModal";
 import { useKeyboardShortcuts } from "./hooks/useKeyboardShortcuts";
 
+const LAST_INPUTS_KEY = "sf_last_inputs";
+
+function readLocalInputs() {
+  try {
+    const raw = localStorage.getItem(LAST_INPUTS_KEY);
+    if (!raw) return { sourceDir: "", outputDir: "", similarity: 0.46 };
+    const parsed = JSON.parse(raw);
+    const sim = Number(parsed?.similarity);
+    return {
+      sourceDir: typeof parsed?.sourceDir === "string" ? parsed.sourceDir : "",
+      outputDir: typeof parsed?.outputDir === "string" ? parsed.outputDir : "",
+      similarity: Number.isFinite(sim) && sim >= 0.34 && sim <= 0.68 ? sim : 0.46,
+    };
+  } catch {
+    return { sourceDir: "", outputDir: "", similarity: 0.46 };
+  }
+}
+
 function formatBytes(bytes) {
   if (!bytes) return "0 B";
   const units = ["B", "KB", "MB", "GB"];
@@ -50,11 +68,16 @@ export default function App() {
   const [backendReady, setBackendReady] = useState(false);
   const [modelsReady, setModelsReady] = useState(false);
 
-  // Thong so quet
-  const [sourceDir, setSourceDir] = useState("");
-  const [outputDir, setOutputDir] = useState("");
-  const [similarity, setSimilarity] = useState(0.46);
+  // Thong so quet (khoi tao tu Data Input gan nhat)
+  const [sourceDir, setSourceDir] = useState(() => readLocalInputs().sourceDir);
+  const [outputDir, setOutputDir] = useState(() => readLocalInputs().outputDir);
+  const [similarity, setSimilarity] = useState(() => readLocalInputs().similarity);
   const [jobId, setJobId] = useState(null);
+  const [hasRawScan, setHasRawScan] = useState(false);
+  const [sessionHydrated, setSessionHydrated] = useState(false);
+  const sessionLoadedRef = useRef(false);
+  const latestPayloadRef = useRef(null);
+  const saveTimerRef = useRef(null);
   const [scanState, setScanState] = useState({
     status: "idle",
     message: "",
@@ -141,6 +164,104 @@ export default function App() {
     if (backendReady) loadHistory();
   }, [backendReady, loadHistory]);
 
+  // Khoi phuc Data Input & phien lam viec gan nhat khi mo lai ung dung
+  useEffect(() => {
+    if (!backendReady || sessionLoadedRef.current) return;
+    sessionLoadedRef.current = true;
+    let cancelled = false;
+
+    const hydrateSession = async () => {
+      try {
+        const res = await api.getLatestSession();
+        if (cancelled) return;
+        if (res && res.updated_at) {
+          const nextSource = typeof res.source_dir === "string" ? res.source_dir : "";
+          const nextOutput = typeof res.output_dir === "string" ? res.output_dir : "";
+          const simVal = Number(res.similarity);
+          const nextSim = Number.isFinite(simVal) && simVal >= 0.34 && simVal <= 0.68 ? simVal : 0.46;
+
+          setSourceDir(nextSource);
+          setOutputDir(nextOutput);
+          setSimilarity(nextSim);
+          setJobId(res.job_id || null);
+          setHasRawScan(Boolean(res.has_raw_scan));
+
+          const restoredGroups = Array.isArray(res.groups) ? res.groups : [];
+          setGroups(restoredGroups);
+
+          const validActiveGroup =
+            restoredGroups.find((g) => g.id === res.active_group_id) ||
+            restoredGroups.find((g) => Array.isArray(g.items) && g.items.length > 0) ||
+            restoredGroups[0] ||
+            null;
+          setActiveGroupId(validActiveGroup?.id || null);
+
+          let validPreviewId = null;
+          if (res.preview_file_id) {
+            for (const g of restoredGroups) {
+              if (Array.isArray(g.items) && g.items.some((it) => it.id === res.preview_file_id)) {
+                validPreviewId = res.preview_file_id;
+                break;
+              }
+            }
+          }
+          if (!validPreviewId) {
+            validPreviewId = validActiveGroup?.items?.[0]?.id || null;
+          }
+          setPreviewFileId(validPreviewId);
+
+          if (res.scan_state && typeof res.scan_state === "object") {
+            setScanState({
+              status: res.scan_state.status || "idle",
+              message: res.scan_state.message || "",
+              total: res.scan_state.total || 0,
+              processed: res.scan_state.processed || 0,
+              current_file: res.scan_state.current_file || "",
+            });
+          }
+          setLastMoveResult(res.last_move_result || null);
+
+          try {
+            localStorage.setItem(
+              LAST_INPUTS_KEY,
+              JSON.stringify({ sourceDir: nextSource, outputDir: nextOutput, similarity: nextSim })
+            );
+          } catch {
+            // bo qua loi localStorage
+          }
+
+          if (restoredGroups.length > 0) {
+            showToast("Đã khôi phục phiên làm việc gần nhất.", "info");
+          }
+        }
+      } catch {
+        // bo qua neu khong doc duoc phien gan nhat
+      } finally {
+        if (!cancelled) {
+          setSessionHydrated(true);
+        }
+      }
+    };
+
+    hydrateSession();
+    return () => {
+      cancelled = true;
+    };
+  }, [backendReady, showToast]);
+
+  // Luu tuc thi Data Input vao localStorage
+  useEffect(() => {
+    if (!sessionHydrated) return;
+    try {
+      localStorage.setItem(
+        LAST_INPUTS_KEY,
+        JSON.stringify({ sourceDir, outputDir, similarity })
+      );
+    } catch {
+      // bo qua loi localStorage
+    }
+  }, [sessionHydrated, sourceDir, outputDir, similarity]);
+
   // Xu ly keo gian container
   useEffect(() => {
     const onMouseMove = (e) => {
@@ -216,6 +337,7 @@ export default function App() {
           setPreviewFileId(firstNonEmpty?.items?.[0]?.id || null);
           setMergeGroupIds(new Set());
           setLastMoveResult(null);
+          setHasRawScan(true);
           setModelsReady(true);
           showToast(data.message, "success");
         } else if (data.status === "error") {
@@ -255,6 +377,79 @@ export default function App() {
   );
 
   const isScanning = ["queued", "preparing", "discovering", "scanning", "clustering"].includes(scanState.status);
+
+  // Tu dong luu phien lam viec gan nhat ve Backend (debounced 400ms)
+  useEffect(() => {
+    const safeScanState = isScanning
+      ? { status: "idle", message: "", total: 0, processed: 0, current_file: "" }
+      : scanState;
+    const payload = {
+      source_dir: sourceDir,
+      output_dir: outputDir,
+      similarity,
+      job_id: jobId,
+      scan_state: safeScanState,
+      groups,
+      active_group_id: activeGroupId,
+      preview_file_id: previewFileId,
+      last_move_result: lastMoveResult,
+    };
+    latestPayloadRef.current = payload;
+
+    if (!sessionHydrated || !backendReady || isScanning) return;
+
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+    }
+    saveTimerRef.current = setTimeout(() => {
+      api.saveLatestSession(payload).catch(() => {});
+    }, 400);
+
+    return () => {
+      if (saveTimerRef.current) {
+        clearTimeout(saveTimerRef.current);
+      }
+    };
+  }, [
+    sessionHydrated,
+    backendReady,
+    isScanning,
+    sourceDir,
+    outputDir,
+    similarity,
+    jobId,
+    groups,
+    activeGroupId,
+    previewFileId,
+    scanState,
+    lastMoveResult,
+  ]);
+
+  // Flush du lieu phien ngay truoc khi dong cua so
+  useEffect(() => {
+    const handleBeforeUnload = () => {
+      try {
+        localStorage.setItem(
+          LAST_INPUTS_KEY,
+          JSON.stringify({ sourceDir, outputDir, similarity })
+        );
+      } catch {
+        // bo qua
+      }
+      if (sessionHydrated && latestPayloadRef.current && navigator.sendBeacon) {
+        try {
+          const blob = new Blob([JSON.stringify(latestPayloadRef.current)], {
+            type: "application/json",
+          });
+          navigator.sendBeacon(`${api.baseUrl}/api/session/latest`, blob);
+        } catch {
+          // bo qua
+        }
+      }
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+  }, [sessionHydrated, sourceDir, outputDir, similarity]);
 
   // Chon thu muc (Electron hoac focus input tren trinh duyet)
   const handlePickFolder = useCallback(
@@ -498,6 +693,9 @@ export default function App() {
           setConfirmState({ open: false });
           try {
             const res = await api.undoHistory(tx.id);
+            if (lastMoveResult && lastMoveResult.id === tx.id) {
+              setLastMoveResult(null);
+            }
             await loadHistory();
             showToast(`Đã hoàn tác và khôi phục ${res.restored_count} file về vị trí cũ.`, "success");
           } catch (err) {
@@ -506,7 +704,7 @@ export default function App() {
         },
       });
     },
-    [loadHistory, showToast]
+    [loadHistory, showToast, lastMoveResult]
   );
 
   // Lam moi phien lam viec - Xac nhan 2 lan
@@ -520,15 +718,34 @@ export default function App() {
       finalLabel: "Xác nhận xóa",
       danger: false,
       onConfirm: () => {
+        const idleState = { status: "idle", message: "", total: 0, processed: 0, current_file: "" };
+        if (saveTimerRef.current) {
+          clearTimeout(saveTimerRef.current);
+        }
         setGroups([]);
         setActiveGroupId(null);
         setSelectedFileIds(new Set());
         setPreviewFileId(null);
         setMergeGroupIds(new Set());
         setJobId(null);
+        setHasRawScan(false);
         setLastMoveResult(null);
-        setScanState({ status: "idle", message: "", total: 0, processed: 0, current_file: "" });
+        setScanState(idleState);
         setConfirmState({ open: false });
+        api
+          .saveLatestSession({
+            source_dir: sourceDir,
+            output_dir: outputDir,
+            similarity,
+            job_id: null,
+            groups: [],
+            active_group_id: null,
+            preview_file_id: null,
+            last_move_result: null,
+            scan_state: idleState,
+            clear_raw: true,
+          })
+          .catch(() => {});
         showToast("Đã làm mới phiên làm việc.", "info");
       },
     });
@@ -806,7 +1023,7 @@ export default function App() {
                       </button>
                     )}
 
-                    {jobId && !isScanning && groups.length > 0 && (
+                    {jobId && hasRawScan && !isScanning && groups.length > 0 && (
                       <button
                         type="button"
                         className="btn btn-ghost btn-full btn-sm"

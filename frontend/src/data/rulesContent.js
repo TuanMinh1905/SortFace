@@ -15,6 +15,7 @@ export const RULES_CONTENT = {
       "Ảnh/video có đúng 1 khuôn mặt nhìn thẳng, rõ nét sẽ được gom vào Folder 1, Folder 2, Folder 3...",
       "Tất cả các trường hợp đặc biệt (ảnh/video có từ 2 người trở lên, không có khuôn mặt, mặt quay ngang quá mạnh, bị che mặt hoặc mờ) đều được gom hết vào thư mục DontSure.",
       "File gốc CHƯA bị thay đổi gì trong bước Quét và Xem trước. Chỉ khi bạn bấm 'Thực thi Di chuyển (Move)' và xác nhận đủ 2 lần thì file mới được di chuyển thật.",
+      "Hệ thống luôn tự động lưu giữ Data Input gần nhất (thư mục nguồn, thư mục đích, độ khắt khe) và toàn bộ phiên làm việc gần nhất. Khi tắt ứng dụng và mở lại, dữ liệu sẽ tự động được khôi phục nguyên vẹn (chỉ xóa danh sách xem trước khi bạn bấm nút Làm mới phiên làm việc).",
     ],
     steps: [
       "Bước 1: Dán đường dẫn thư mục nguồn (hoặc bấm Chọn thư mục / Ctrl+O) ở Khung trái.",
@@ -51,6 +52,7 @@ export const RULES_CONTENT = {
       "Thanh trượt 'Độ khắt khe gom mặt' (mặc định 0.46 cho ArcFace 512-D): Kéo cao hơn (0.50 - 0.58) để tách cực chặt tránh gộp nhầm; kéo thấp hơn (0.38 - 0.43) nếu cùng 1 người nhưng đổi kiểu trang điểm/ánh sáng bị tách ra 2 folder. Sau khi quét xong, bạn có thể đổi thanh trượt và bấm 'Gom lại ngay' trong 1 giây mà không cần quét lại video.",
       "Gộp nhóm: Tick vào ô vuông bên cạnh từ 2 nhóm trở lên để bật nút 'Gộp nhóm' (yêu cầu xác nhận 2 lần).",
       "Kéo thanh ngăn bên phải khung này để phóng to hoặc thu nhỏ độ rộng theo ý thích.",
+      "Tự động lưu giữ Data Input & Phiên gần nhất: Mọi ô nhập và kết quả xem trước đều được lưu tự động xuống ổ cứng, giúp mở lại app là tiếp tục làm việc ngay mà không phải nhập lại từ đầu.",
     ],
     steps: [
       "Nhập/chọn thư mục nguồn -> (Tùy chọn) nhập thư mục đích.",

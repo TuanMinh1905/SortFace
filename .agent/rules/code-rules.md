@@ -4,7 +4,8 @@
 - `backend/`: Python FastAPI server xu ly quet thu muc, tach khung hinh video, nhan dien & gom nhom khuon mat (OpenCV YuNet + ArcFace ResNet50 512-D qua ONNX Runtime + Complete-Linkage), xem truoc media, thuc thi Move va luu lich su Undo.
 - `frontend/`: Giao dien Web (React + Vite) hien dai, chay doc lap tren trinh duyet hoac ben trong cua so Electron.
 - `electron/`: Lop boc Desktop App (Electron) tu dong khoi dong backend Python, mo cua so ung dung va cung cap hop thoai chon thu muc goc cua Windows.
-- `.agent/`: Chua quy tac lam viec, quy tac code va file `SUMMARY.md`.
+- `doc/`: Noi chua `SUMMARY.md`, cac file tai lieu `.md` va thu muc ghi chu `doc/4Note/` (`concepts.md`, `dev_notes.md`, `pipeline-drawio.txt`, `project_map.md`).
+- `.agent/`: Chua quy tac lam viec (`rules/workflow-rules.md`) va quy tac code (`rules/code-rules.md`).
 
 ## 2. Quy tac giao dien (UI/UX) bat buoc
 - **Kich thuoc Container co the keo gian & Responsive**:
@@ -25,7 +26,10 @@
   - Anh/video co tu 2 nguoi tro len, khong co khuon mat, hoac mat mo/khong chac chan -> gom het vao `DontSure`.
 - **Di chuyen (Move) an toan**:
   - Khong ghi de file trung ten: neu trung ten o thu muc dich, tu dong them hau to (`_1`, `_2`...).
-  - Moi lan Move thanh cong PHAI ghi lai ban do duong dan `(source -> destination)` vao lich su (`backend/data/history.json`) de nut Hoan tac (Undo) co the tra file ve dung vi tri cu.
+  - **Moi lan Move thanh cong PHAI ghi lai ban do duong dan `(source -> destination)` vao lich su (`backend/data/history.json`) de nut Hoan tac (Undo) co the tra file ve dung vi tri cu.**
+- **Luu giu Data Input & Phien lam viec gan nhat**:
+  - Moi Data Input (`sourceDir`, `outputDir`, `similarity`) va trang thai phien xem truoc gan nhat (`groups`, `activeGroupId`, `previewFileId`, `lastMoveResult`) PHAI duoc luu dong bo qua `backend/services/session_store.py` (ghi file atomic) va `localStorage` de khoi phuc ngay khi mo lai ung dung.
+  - Khong ghi de du lieu phien da luu truoc khi Frontend hoan tat nap phien gan nhat (`sessionHydrated`).
 - **Bao ve comment**:
   - Giu nguyen moi comment cua nguoi dung; chi them comment giai thich o cac doan logic phuc tap.
 
