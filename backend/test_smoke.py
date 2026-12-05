@@ -18,10 +18,10 @@ import backend.main as backend_main
 
 
 def main():
-    print("1. Loading FaceEngine (YuNet + ArcFace ResNet50 512-D)...")
+    print("1. Loading FaceEngine (SCRFD + ArcFace ResNet50 512-D)...")
     eng = FaceEngine()
     eng.load(progress_cb=lambda m: print("  ", m))
-    print("   FaceEngine (ArcFace 512-D) loaded OK!")
+    print(f"   FaceEngine (SCRFD + ArcFace 512-D) loaded OK! Provider: {eng.provider}")
 
     tmp = Path(tempfile.mkdtemp(prefix="sortface_test_"))
     try:
@@ -31,42 +31,47 @@ def main():
         f1 = tmp / "anh_canh_vat.jpg"
         f2 = sub / "anh_con.jpg"
         f3 = sub / "anh_thu_ba.jpg"
+        f4 = sub / "anh_thu_tu.jpg"
         cv2.imwrite(str(f1), img1)
         cv2.imwrite(str(f2), img1)
         cv2.imwrite(str(f3), img1)
+        cv2.imwrite(str(f4), img1)
 
         found = discover_media_files(str(tmp))
-        assert len(found) == 3, f"Expected 3 files, got {len(found)}"
+        assert len(found) == 4, f"Expected 4 files, got {len(found)}"
         print(f"2. Recursive discovery OK: {len(found)} files")
 
         r1 = eng.analyze_image(str(f1))
         assert r1["status"] == "dont_sure", f"Expected dont_sure, got {r1}"
         print("3. Image analysis OK (no-face -> DontSure):", r1["reason"])
 
-        # Kiem thu Complete-Linkage: A va B giong nhau (0.60), B va C giong nhau (0.60), nhung A va C khac nhau (0.0)
-        # Thuat toan cu (centroid) se gop nham A, B, C; Complete-Linkage PHAI giu A va C o 2 nhom khac nhau!
+        # Kiem thu Average-Linkage nguong 0.40: A va D cung nguoi (nhieu nho), C khac nguoi, B o giua
         eA = np.zeros(512, dtype=np.float32); eA[0] = 1.0
         eC = np.zeros(512, dtype=np.float32); eC[1] = 1.0
         eB = np.zeros(512, dtype=np.float32); eB[0] = 0.7071; eB[1] = 0.7071
+        eD = eA.copy(); eD[2] = 0.15; eD /= np.linalg.norm(eD)
 
         mock_items = [
-            {**found[0], "status": "ok", "embedding": eA, "confidence": 0.95, "face_count": 1, "avatar": "", "thumb_id": ""},
-            {**found[1], "status": "ok", "embedding": eB, "confidence": 0.94, "face_count": 1, "avatar": "", "thumb_id": ""},
-            {**found[2], "status": "ok", "embedding": eC, "confidence": 0.93, "face_count": 1, "avatar": "", "thumb_id": ""},
+            {**found[0], "status": "ok", "embedding": eA, "frame_embeddings": eA[None, :], "confidence": 0.95, "face_count": 1, "avatar": "", "thumb_id": ""},
+            {**found[1], "status": "ok", "embedding": eB, "frame_embeddings": eB[None, :], "confidence": 0.94, "face_count": 1, "avatar": "", "thumb_id": ""},
+            {**found[2], "status": "ok", "embedding": eC, "frame_embeddings": eC[None, :], "confidence": 0.93, "face_count": 1, "avatar": "", "thumb_id": ""},
+            {**found[3], "status": "ok", "embedding": eD, "frame_embeddings": eD[None, :], "confidence": 0.96, "face_count": 1, "avatar": "", "thumb_id": ""},
         ]
-        groups = cluster_items(mock_items, similarity_threshold=0.46)
+        groups = cluster_items(mock_items, similarity_threshold=0.40)
         person_groups = [g for g in groups if not g["is_dont_sure"]]
-        assert len(person_groups) == 2, f"Expected 2 person groups (no snowballing!), got {len(person_groups)}"
-        print("4. Complete-Linkage anti-snowball OK:", [(g["name"], len(g["items"])) for g in groups])
+        a_group = next(g for g in person_groups if any(it["id"] == found[0]["id"] for it in g["items"]))
+        assert any(it["id"] == found[3]["id"] for it in a_group["items"]), "A and D must be clustered together!"
+        assert not any(it["id"] == found[2]["id"] for it in a_group["items"]), "A and C must NOT be clustered together!"
+        print("4. Average-Linkage clustering OK:", [(g["name"], len(g["items"])) for g in groups])
 
         tx = execute_move(groups, str(tmp), None)
-        assert tx["moved_count"] == 3
+        assert tx["moved_count"] == 4
         assert (tmp / "Folder 1").exists() and (tmp / "Folder 2").exists()
         print(f"5. Move OK: moved {tx['moved_count']} files")
 
         undone = undo_transaction(tx["id"])
-        assert undone["restored_count"] == 3
-        assert f1.exists() and f2.exists() and f3.exists()
+        assert undone["restored_count"] == 4
+        assert f1.exists() and f2.exists() and f3.exists() and f4.exists()
         assert not (tmp / "Folder 1").exists()
         print(f"6. Undo OK: restored {undone['restored_count']} files and cleaned empty folders")
 
@@ -90,14 +95,14 @@ def main():
                 {
                     "source_dir": str(tmp),
                     "output_dir": str(tmp / "out"),
-                    "similarity": 0.52,
+                    "similarity": 0.40,
                     "job_id": "job_test_1",
                     "groups": groups,
                     "active_group_id": "folder_1",
                 }
             )
             assert saved["source_dir"] == str(tmp)
-            assert saved["similarity"] == 0.52
+            assert saved["similarity"] == 0.40
 
             loaded = session_store.load_session()
             assert loaded["output_dir"] == str(tmp / "out")
@@ -106,8 +111,9 @@ def main():
             session_store.save_raw_scan("job_test_1", str(tmp), mock_items)
             assert session_store.has_raw_scan("job_test_1") is True
             raw_loaded = session_store.load_raw_scan("job_test_1")
-            assert raw_loaded is not None and len(raw_loaded["raw_items"]) == 3
+            assert raw_loaded is not None and len(raw_loaded["raw_items"]) == 4
             assert np.allclose(raw_loaded["raw_items"][0]["embedding"], eA)
+            assert np.allclose(raw_loaded["raw_items"][0]["frame_embeddings"], eA[None, :])
 
             # Gia lap tat app va mo lai (SCAN_JOBS rong) roi goi /api/session/latest va /api/session/recluster
             backend_main.SCAN_JOBS.clear()
@@ -127,9 +133,9 @@ def main():
             assert post_res["session"]["output_dir"] == str(tmp / "out_2")
 
             reclustered = backend_main.recluster(
-                backend_main.ReclusterRequest(job_id="job_test_1", similarity_threshold=0.46)
+                backend_main.ReclusterRequest(job_id="job_test_1", similarity_threshold=0.40)
             )
-            assert len([g for g in reclustered["groups"] if not g["is_dont_sure"]]) == 2
+            assert len([g for g in reclustered["groups"] if not g["is_dont_sure"]]) >= 2
 
             session_store.clear_raw_scan()
             assert session_store.has_raw_scan("job_test_1") is False

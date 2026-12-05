@@ -1,7 +1,7 @@
 # Rule Code cua Du an SortFace
 
 ## 1. Kien truc tong the
-- `backend/`: Python FastAPI server xu ly quet thu muc, tach khung hinh video, nhan dien & gom nhom khuon mat (OpenCV YuNet + ArcFace ResNet50 512-D qua ONNX Runtime + Complete-Linkage), xem truoc media, thuc thi Move va luu lich su Undo.
+- `backend/`: Python FastAPI server xu ly quet thu muc, tach khung hinh video, nhan dien & gom nhom khuon mat (SCRFD 10G + ArcFace ResNet50 512-D qua ONNX Runtime DirectML + Average-Linkage), xem truoc media, thuc thi Move va luu lich su Undo.
 - `frontend/`: Giao dien Web (React + Vite) hien dai, chay doc lap tren trinh duyet hoac ben trong cua so Electron.
 - `electron/`: Lop boc Desktop App (Electron) tu dong khoi dong backend Python, mo cua so ung dung va cung cap hop thoai chon thu muc goc cua Windows.
 - `doc/`: Noi chua `SUMMARY.md`, cac file tai lieu `.md` va thu muc ghi chu `doc/4Note/` (`concepts.md`, `dev_notes.md`, `pipeline-drawio.txt`, `project_map.md`).
@@ -35,5 +35,6 @@
 
 ## 4. Quy tac ma nguon
 - Tach biet ro logic goi API (`frontend/src/api/client.js`), du lieu quy tac (`frontend/src/data/rulesContent.js`), component giao dien (`frontend/src/components/`) va xu ly AI (`backend/services/`).
+- Moi thay doi loi nhan dien phai chay pass `test_smoke.py` va `test_accuracy.py`.
 - Khong dung thu vien nang ne khong can thiet; uu tien do on dinh tren Windows (Python 3.13 + Node 22).
 

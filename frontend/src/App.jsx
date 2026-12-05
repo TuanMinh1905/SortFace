@@ -35,16 +35,16 @@ const LAST_INPUTS_KEY = "sf_last_inputs";
 function readLocalInputs() {
   try {
     const raw = localStorage.getItem(LAST_INPUTS_KEY);
-    if (!raw) return { sourceDir: "", outputDir: "", similarity: 0.46 };
+    if (!raw) return { sourceDir: "", outputDir: "", similarity: 0.40 };
     const parsed = JSON.parse(raw);
     const sim = Number(parsed?.similarity);
     return {
       sourceDir: typeof parsed?.sourceDir === "string" ? parsed.sourceDir : "",
       outputDir: typeof parsed?.outputDir === "string" ? parsed.outputDir : "",
-      similarity: Number.isFinite(sim) && sim >= 0.34 && sim <= 0.68 ? sim : 0.46,
+      similarity: Number.isFinite(sim) && sim >= 0.25 && sim <= 0.60 ? sim : 0.40,
     };
   } catch {
-    return { sourceDir: "", outputDir: "", similarity: 0.46 };
+    return { sourceDir: "", outputDir: "", similarity: 0.40 };
   }
 }
 
@@ -178,7 +178,7 @@ export default function App() {
           const nextSource = typeof res.source_dir === "string" ? res.source_dir : "";
           const nextOutput = typeof res.output_dir === "string" ? res.output_dir : "";
           const simVal = Number(res.similarity);
-          const nextSim = Number.isFinite(simVal) && simVal >= 0.34 && simVal <= 0.68 ? simVal : 0.46;
+          const nextSim = Number.isFinite(simVal) && simVal >= 0.25 && simVal <= 0.60 ? simVal : 0.40;
 
           setSourceDir(nextSource);
           setOutputDir(nextOutput);
@@ -402,7 +402,7 @@ export default function App() {
       clearTimeout(saveTimerRef.current);
     }
     saveTimerRef.current = setTimeout(() => {
-      api.saveLatestSession(payload).catch(() => {});
+      api.saveLatestSession(payload).catch(() => { });
     }, 400);
 
     return () => {
@@ -489,7 +489,7 @@ export default function App() {
       const res = await api.startScan({
         source_dir: trimmed,
         similarity_threshold: similarity,
-        min_confidence: 0.8,
+        min_confidence: 0.5,
       });
       setJobId(res.job_id);
     } catch (err) {
@@ -563,40 +563,47 @@ export default function App() {
     [showToast]
   );
 
-  // Gop cac nhom da tick (co xac nhan 2 lan)
-  const handleRequestMerge = () => {
-    const ids = Array.from(mergeGroupIds);
-    if (ids.length < 2) return;
-    const selectedGroups = groups.filter((g) => ids.includes(g.id));
-    const target = selectedGroups.find((g) => !g.is_dont_sure) || selectedGroups[0];
-    const others = selectedGroups.filter((g) => g.id !== target.id);
-    const totalCount = selectedGroups.reduce((s, g) => s + g.items.length, 0);
+  // Gop cac nhom (co xac nhan 2 lan)
+  const requestMergeGroups = useCallback(
+    (ids) => {
+      if (!ids || ids.length < 2) return;
+      const selectedGroups = groups.filter((g) => ids.includes(g.id));
+      if (selectedGroups.length < 2) return;
+      const target = selectedGroups.find((g) => !g.is_dont_sure) || selectedGroups[0];
+      const others = selectedGroups.filter((g) => g.id !== target.id);
+      const totalCount = selectedGroups.reduce((s, g) => s + g.items.length, 0);
 
-    setConfirmState({
-      open: true,
-      title: "Gộp các nhóm đã chọn",
-      description: `Gộp ${selectedGroups.length} nhóm vào "${target.name}" (tổng cộng ${totalCount} file).`,
-      details: [
-        `Nhóm giữ lại: ${target.name}`,
-        `Các nhóm sẽ gộp vào: ${others.map((o) => `${o.name} (${o.items.length} file)`).join(", ")}`,
-      ],
-      confirmLabel: "OK, Gộp nhóm",
-      finalLabel: "Xác nhận gộp",
-      danger: false,
-      onConfirm: () => {
-        const mergedItems = selectedGroups.flatMap((g) => g.items);
-        const removeIds = new Set(others.map((o) => o.id));
-        setGroups((prev) =>
-          prev
-            .filter((g) => !removeIds.has(g.id))
-            .map((g) => (g.id === target.id ? { ...g, items: mergedItems } : g))
-        );
-        setActiveGroupId(target.id);
-        setMergeGroupIds(new Set());
-        setConfirmState({ open: false });
-        showToast(`Đã gộp thành công vào ${target.name}.`, "success");
-      },
-    });
+      setConfirmState({
+        open: true,
+        title: "Gộp các nhóm đã chọn",
+        description: `Gộp ${selectedGroups.length} nhóm vào "${target.name}" (tổng cộng ${totalCount} file).`,
+        details: [
+          `Nhóm giữ lại: ${target.name}`,
+          `Các nhóm sẽ gộp vào: ${others.map((o) => `${o.name} (${o.items.length} file)`).join(", ")}`,
+        ],
+        confirmLabel: "OK, Gộp nhóm",
+        finalLabel: "Xác nhận gộp",
+        danger: false,
+        onConfirm: () => {
+          const mergedItems = selectedGroups.flatMap((g) => g.items);
+          const removeIds = new Set(others.map((o) => o.id));
+          setGroups((prev) =>
+            prev
+              .filter((g) => !removeIds.has(g.id))
+              .map((g) => (g.id === target.id ? { ...g, items: mergedItems } : g))
+          );
+          setActiveGroupId(target.id);
+          setMergeGroupIds(new Set());
+          setConfirmState({ open: false });
+          showToast(`Đã gộp thành công vào ${target.name}.`, "success");
+        },
+      });
+    },
+    [groups, showToast]
+  );
+
+  const handleRequestMerge = () => {
+    requestMergeGroups(Array.from(mergeGroupIds));
   };
 
   // Doi ten nhom (co xac nhan 2 lan)
@@ -745,7 +752,7 @@ export default function App() {
             scan_state: idleState,
             clear_raw: true,
           })
-          .catch(() => {});
+          .catch(() => { });
         showToast("Đã làm mới phiên làm việc.", "info");
       },
     });
@@ -864,7 +871,7 @@ export default function App() {
 
         <div className="topbar-right">
           <span className={`status-dot ${backendReady ? "online" : "offline"}`}>
-            {backendReady ? (modelsReady ? "ArcFace 512-D Sẵn sàng" : "Backend Sẵn sàng") : "Đang kết nối Backend..."}
+            {backendReady ? (modelsReady ? "SCRFD + ArcFace Sẵn sàng" : "Backend Sẵn sàng") : "Đang kết nối Backend..."}
           </span>
 
           <button
@@ -993,8 +1000,8 @@ export default function App() {
                     </div>
                     <input
                       type="range"
-                      min="0.34"
-                      max="0.68"
+                      min="0.25"
+                      max="0.60"
                       step="0.01"
                       value={similarity}
                       onChange={(e) => setSimilarity(parseFloat(e.target.value))}
@@ -1073,64 +1080,86 @@ export default function App() {
                       const isChecked = mergeGroupIds.has(grp.id);
                       const isDragTarget = dragOverGroupId === grp.id;
 
+                      const validHints = !grp.is_dont_sure && Array.isArray(grp.merge_hints)
+                        ? grp.merge_hints.filter((h) => groups.some((x) => x.id === h.group_id))
+                        : [];
+
                       return (
-                        <div
-                          key={grp.id}
-                          className={`group-item ${isActive ? "active" : ""} ${grp.is_dont_sure ? "is-dontsure" : ""} ${
-                            isDragTarget ? "drag-over" : ""
-                          }`}
-                          onClick={() => {
-                            setActiveGroupId(grp.id);
-                            setSelectedFileIds(new Set());
-                            if (grp.items[0]) setPreviewFileId(grp.items[0].id);
-                            setMobilePane("center");
-                          }}
-                          onDragOver={(e) => {
-                            e.preventDefault();
-                            setDragOverGroupId(grp.id);
-                          }}
-                          onDragLeave={() => setDragOverGroupId(null)}
-                          onDrop={(e) => {
-                            e.preventDefault();
-                            setDragOverGroupId(null);
-                            try {
-                              const raw = e.dataTransfer.getData("application/json");
-                              const ids = JSON.parse(raw);
-                              if (Array.isArray(ids)) moveFilesToGroup(ids, grp.id);
-                            } catch {
-                              // bo qua
-                            }
-                          }}
-                        >
-                          <button
-                            type="button"
-                            className="group-check-btn"
-                            title="Chọn để gộp nhóm"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              toggleMergeCheck(grp.id);
+                        <div key={grp.id} className="group-item-wrap">
+                          <div
+                            className={`group-item ${isActive ? "active" : ""} ${grp.is_dont_sure ? "is-dontsure" : ""} ${isDragTarget ? "drag-over" : ""
+                              }`}
+                            onClick={() => {
+                              setActiveGroupId(grp.id);
+                              setSelectedFileIds(new Set());
+                              if (grp.items[0]) setPreviewFileId(grp.items[0].id);
+                              setMobilePane("center");
+                            }}
+                            onDragOver={(e) => {
+                              e.preventDefault();
+                              setDragOverGroupId(grp.id);
+                            }}
+                            onDragLeave={() => setDragOverGroupId(null)}
+                            onDrop={(e) => {
+                              e.preventDefault();
+                              setDragOverGroupId(null);
+                              try {
+                                const raw = e.dataTransfer.getData("application/json");
+                                const ids = JSON.parse(raw);
+                                if (Array.isArray(ids)) moveFilesToGroup(ids, grp.id);
+                              } catch {
+                                // bo qua
+                              }
                             }}
                           >
-                            {isChecked ? <CheckSquare size={15} className="text-accent" /> : <Square size={15} />}
-                          </button>
+                            <button
+                              type="button"
+                              className="group-check-btn"
+                              title="Chọn để gộp nhóm"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                toggleMergeCheck(grp.id);
+                              }}
+                            >
+                              {isChecked ? <CheckSquare size={15} className="text-accent" /> : <Square size={15} />}
+                            </button>
 
-                          <div className="group-avatar">
-                            {grp.avatar ? (
-                              <img src={grp.avatar} alt={grp.name} />
-                            ) : grp.is_dont_sure ? (
-                              <AlertCircle size={18} className="text-warning" />
-                            ) : (
-                              <User size={18} />
-                            )}
-                          </div>
+                            <div className="group-avatar">
+                              {grp.avatar ? (
+                                <img src={grp.avatar} alt={grp.name} />
+                              ) : grp.is_dont_sure ? (
+                                <AlertCircle size={18} className="text-warning" />
+                              ) : (
+                                <User size={18} />
+                              )}
+                            </div>
 
-                          <div className="group-info">
-                            <div className="group-name">{grp.name}</div>
-                            <div className="group-sub">
-                              {grp.items.length} file
-                              {grp.is_dont_sure ? " (Nhiều người / Mờ / Không mặt)" : ""}
+                            <div className="group-info">
+                              <div className="group-name">{grp.name}</div>
+                              <div className="group-sub">
+                                {grp.items.length} file
+                                {grp.is_dont_sure ? " (Nhiều người / Mờ / Không mặt)" : ""}
+                              </div>
                             </div>
                           </div>
+
+                          {validHints.length > 0 && (
+                            <div className="merge-hint">
+                              <span>
+                                Có thể là cùng người với: <strong>{validHints[0].name}</strong> ({validHints[0].score.toFixed(2)})
+                              </span>
+                              <button
+                                type="button"
+                                className="btn btn-accent btn-xs"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  requestMergeGroups([grp.id, validHints[0].group_id]);
+                                }}
+                              >
+                                Gộp
+                              </button>
+                            </div>
+                          )}
                         </div>
                       );
                     })

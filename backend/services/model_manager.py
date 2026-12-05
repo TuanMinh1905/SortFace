@@ -5,13 +5,13 @@ from pathlib import Path
 MODELS_DIR = Path(__file__).resolve().parent.parent / "models"
 
 MODEL_SPECS = {
-    "yunet": {
-        "filename": "face_detection_yunet_2023mar.onnx",
+    "scrfd": {
+        "filename": "det_10g.onnx",
         "urls": [
-            "https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx",
-            "https://huggingface.co/opencv/face_detection_yunet/resolve/main/face_detection_yunet_2023mar.onnx",
+            "https://huggingface.co/immich-app/buffalo_l/resolve/main/detection/model.onnx",
+            "https://huggingface.co/public-data/insightface/resolve/main/models/buffalo_l/det_10g.onnx",
         ],
-        "min_bytes": 100_000,
+        "min_bytes": 15_000_000,
     },
     "arcface": {
         "filename": "w600k_r50.onnx",
@@ -37,7 +37,7 @@ def models_ready() -> bool:
 
 
 def _download_file(url: str, dest_tmp: Path, min_bytes: int, progress_cb=None, label: str = "") -> bool:
-    req = urllib.request.Request(url, headers={"User-Agent": "SortFace/2.0"})
+    req = urllib.request.Request(url, headers={"User-Agent": "SortFace/3.0"})
     try:
         with urllib.request.urlopen(req, timeout=60) as resp, open(dest_tmp, "wb") as out:
             total = int(resp.headers.get("Content-Length") or 0)

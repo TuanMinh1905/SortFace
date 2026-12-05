@@ -24,6 +24,7 @@ _ALLOWED_SESSION_KEYS = {
     "active_group_id",
     "preview_file_id",
     "last_move_result",
+    "engine_version",
 }
 
 
@@ -32,7 +33,8 @@ def default_session() -> dict[str, Any]:
     return {
         "source_dir": "",
         "output_dir": "",
-        "similarity": 0.46,
+        "similarity": 0.40,
+        "engine_version": 3,
         "job_id": None,
         "scan_state": {
             "status": "idle",
@@ -72,6 +74,9 @@ def load_session() -> dict[str, Any]:
                     base["scan_state"] = {**base["scan_state"], **val}
                 else:
                     base[key] = val
+        if raw.get("engine_version") != 3:
+            base["similarity"] = 0.40
+            base["engine_version"] = 3
         return base
     except Exception:
         return base
@@ -100,11 +105,14 @@ def save_raw_scan(job_id: str, source_dir: str, raw_items: list[dict[str, Any]])
         emb_map: dict[str, np.ndarray] = {}
 
         for idx, item in enumerate(raw_items):
-            meta = {k: v for k, v in item.items() if k != "embedding"}
+            meta = {k: v for k, v in item.items() if k not in ("embedding", "frame_embeddings")}
             meta_items.append(meta)
             emb = item.get("embedding")
             if emb is not None:
                 emb_map[f"i_{idx}"] = np.asarray(emb, dtype=np.float32)
+            f_embs = item.get("frame_embeddings")
+            if f_embs is not None:
+                emb_map[f"f_{idx}"] = np.asarray(f_embs, dtype=np.float32)
 
         _write_json_atomic(
             RAW_ITEMS_FILE,
@@ -152,11 +160,17 @@ def load_raw_scan(expected_job_id: Optional[str] = None) -> Optional[dict[str, A
                     item_copy["embedding"] = npz[key].astype(np.float32)
                 else:
                     item_copy["embedding"] = None
+                fkey = f"f_{idx}"
+                if fkey in npz_keys:
+                    item_copy["frame_embeddings"] = npz[fkey].astype(np.float32)
+                else:
+                    item_copy["frame_embeddings"] = None
                 restored_items.append(item_copy)
     else:
         for meta in items:
             item_copy = dict(meta)
             item_copy["embedding"] = None
+            item_copy["frame_embeddings"] = None
             restored_items.append(item_copy)
 
     return {

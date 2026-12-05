@@ -103,67 +103,132 @@ def _laplacian_sharpness(bgr_img: np.ndarray, face_row: np.ndarray) -> float:
     return float(cv2.Laplacian(gray, cv2.CV_64F).var())
 
 
-def _extract_landmarks(face_row: np.ndarray) -> np.ndarray:
-    pts = np.array(
-        [
-            [face_row[4], face_row[5]],
-            [face_row[6], face_row[7]],
-            [face_row[8], face_row[9]],
-            [face_row[10], face_row[11]],
-            [face_row[12], face_row[13]],
-        ],
-        dtype=np.float32,
-    )
-    return pts
+def _make_session(path: Path) -> ort.InferenceSession:
+    avail = ort.get_available_providers()
+    opts = ort.SessionOptions()
+    provs = ["CPUExecutionProvider"]
+    if "DmlExecutionProvider" in avail:
+        opts.enable_mem_pattern = False
+        opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+        provs = ["DmlExecutionProvider", "CPUExecutionProvider"]
+    try:
+        return ort.InferenceSession(str(path), sess_options=opts, providers=provs)
+    except Exception:
+        return ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
 
 
-def _frontalness_score(face_row: np.ndarray) -> float:
-    """
-    Danh gia muc do nhin thang cua khuon mat dua tren 5 diem landmark (0.0 -> 1.0).
-    Tra ve 0.0 neu khuon mat quay ngang qua manh, nghieng dau qua do hoac bi che mat meo mo.
-    """
-    pts = _extract_landmarks(face_row)
-    re, le, nose, rm, lm = pts
+class SCRFD:
+    def __init__(self, session: ort.InferenceSession):
+        self.s = session
+        self.inp = session.get_inputs()[0].name
+        self.size = 640
 
-    eye_dx = float(le[0] - re[0])
-    eye_dy = float(le[1] - re[1])
-    eye_dist = math.hypot(eye_dx, eye_dy)
-    if eye_dist < 14.0:
-        return 0.0
+    def detect(self, bgr: np.ndarray, thresh: float = 0.5, nms: float = 0.4) -> np.ndarray:
+        h0, w0 = bgr.shape[:2]
+        scale = self.size / max(h0, w0)
+        nh, nw = int(round(h0 * scale)), int(round(w0 * scale))
+        canvas = np.zeros((self.size, self.size, 3), np.uint8)
+        canvas[:nh, :nw] = cv2.resize(bgr, (nw, nh))
+        blob = cv2.dnn.blobFromImage(canvas, 1 / 128.0, (self.size, self.size), (127.5, 127.5, 127.5), swapRB=True)
+        raw_outs = self.s.run(None, {self.inp: blob})
+        outs = [np.squeeze(o, 0) if o.ndim == 3 else o for o in raw_outs]
 
-    # Kiem tra goc nghieng dau (roll)
-    roll_deg = abs(math.degrees(math.atan2(eye_dy, max(abs(eye_dx), 1e-3))))
-    if roll_deg > 40.0:
-        return 0.0
+        # Gom theo so anchor (N) va so kenh (1/4/10) -> khong phu thuoc thu tu output
+        by_n: dict[int, dict[int, np.ndarray]] = {}
+        for o in outs:
+            by_n.setdefault(o.shape[0], {})[o.shape[1]] = o
 
-    # Kiem tra mui co nam giua mat va mieng theo chieu doc khong
-    eye_mid_y = 0.5 * (re[1] + le[1])
-    mouth_mid_y = 0.5 * (rm[1] + lm[1])
-    if mouth_mid_y <= eye_mid_y + 6.0:
-        return 0.0
-    if not (eye_mid_y - 4.0 <= nose[1] <= mouth_mid_y + 4.0):
-        return 0.0
+        boxes, kpss, scores = [], [], []
+        for stride in (8, 16, 32):
+            fh = fw = self.size // stride
+            n = fh * fw * 2
+            if n not in by_n or 1 not in by_n[n] or 4 not in by_n[n] or 10 not in by_n[n]:
+                shapes = [tuple(o.shape) for o in raw_outs]
+                raise KeyError(f"SCRFD output shape unexpected for stride={stride}, n={n}, shapes={shapes}")
+            g = by_n[n]
+            sc = g[1][:, 0]
+            bb = g[4] * stride
+            kp = g[10] * stride
+            ys, xs = np.mgrid[:fh, :fw]
+            centers = np.stack([xs, ys], -1).reshape(-1, 2).astype(np.float32) * stride
+            centers = np.repeat(centers, 2, axis=0)
+            keep = np.where(sc >= thresh)[0]
+            if not len(keep):
+                continue
+            c = centers[keep]
+            b = bb[keep]
+            boxes.append(np.stack([c[:, 0] - b[:, 0], c[:, 1] - b[:, 1], c[:, 0] + b[:, 2], c[:, 1] + b[:, 3]], -1))
+            k = kp[keep].reshape(-1, 5, 2) + c[:, None, :]
+            kpss.append(k.reshape(-1, 10))
+            scores.append(sc[keep])
 
-    # Kiem tra do doi xung ngang (yaw): mat quay ngang thi khoang cach mui -> 2 mat lech rat lon
-    d_re = abs(float(nose[0] - re[0]))
-    d_le = abs(float(le[0] - nose[0]))
-    yaw_ratio = min(d_re, d_le) / max(d_re, d_le, 1.0)
+        if not boxes:
+            return np.empty((0, 15), np.float32)
 
-    # Neu quay ngang qua manh (yaw_ratio < 0.22) -> khong tin cay de nhan dien danh tinh
-    if yaw_ratio < 0.22:
-        return 0.0
+        boxes_arr = np.concatenate(boxes) / scale
+        kpss_arr = np.concatenate(kpss) / scale
+        scores_arr = np.concatenate(scores)
+        xywh = np.stack([boxes_arr[:, 0], boxes_arr[:, 1], boxes_arr[:, 2] - boxes_arr[:, 0], boxes_arr[:, 3] - boxes_arr[:, 1]], -1)
+        idx = cv2.dnn.NMSBoxes(xywh.tolist(), scores_arr.tolist(), thresh, nms)
+        idx_arr = np.array(idx).flatten() if len(idx) else np.empty((0,), dtype=int)
+        if len(idx_arr) == 0:
+            return np.empty((0, 15), np.float32)
+        return np.array([np.concatenate([xywh[i], kpss_arr[i], [scores_arr[i]]]) for i in idx_arr], np.float32)
 
-    roll_factor = max(0.2, 1.0 - (roll_deg / 50.0))
-    return float(min(1.0, yaw_ratio * roll_factor))
+
+def _umeyama(src: np.ndarray, dst: np.ndarray) -> np.ndarray:
+    n = src.shape[0]
+    mu_s = src.mean(0)
+    mu_d = dst.mean(0)
+    sc = src - mu_s
+    dc = dst - mu_d
+    A = dc.T @ sc / n
+    d = np.ones(2, dtype=np.float64)
+    if np.linalg.det(A) < 0:
+        d[1] = -1
+    U, S, Vt = np.linalg.svd(A)
+    R = U @ np.diag(d) @ Vt
+    var = sc.var(0).sum()
+    s = (S * d).sum() / max(float(var), 1e-8)
+    M = np.zeros((2, 3), np.float32)
+    M[:, :2] = s * R
+    M[:, 2] = mu_d - s * R @ mu_s
+    return M
 
 
-def _align_face_112(bgr_img: np.ndarray, face_row: np.ndarray) -> Optional[np.ndarray]:
-    src_pts = _extract_landmarks(face_row)
-    m, _ = cv2.estimateAffinePartial2D(src_pts, ARCFACE_DST, method=cv2.LMEDS)
-    if m is None:
-        return None
-    aligned = cv2.warpAffine(bgr_img, m, (112, 112), flags=cv2.INTER_LINEAR, borderValue=0.0)
-    return aligned
+def _yaw_ratio(face_row: np.ndarray) -> float:
+    re_x, nose_x, le_x = float(face_row[4]), float(face_row[8]), float(face_row[6])
+    d_re = abs(nose_x - re_x)
+    d_le = abs(le_x - nose_x)
+    return min(d_re, d_le) / max(d_re, d_le, 1.0)
+
+
+def _filter_significant_faces(faces: np.ndarray, min_confidence: float) -> list[np.ndarray]:
+    if len(faces) == 0:
+        return []
+    # Loc nguong confidence va kich thuoc toi thieu 32px
+    cands = [f for f in faces if float(f[14]) >= min_confidence and f[2] >= 32 and f[3] >= 32]
+    if not cands:
+        return []
+    max_area = max(float(f[2] * f[3]) for f in cands)
+    sig = []
+    for f in cands:
+        area = float(f[2] * f[3])
+        if area < 0.15 * max_area:
+            continue
+        if _yaw_ratio(f) < 0.10:
+            continue
+        sig.append(f)
+    sig.sort(key=lambda f: float(f[2] * f[3]), reverse=True)
+    return sig
+
+
+def _face_quality(bgr_img: np.ndarray, face_row: np.ndarray) -> float:
+    score = float(face_row[14])
+    area = float(max(face_row[2], 1.0) * max(face_row[3], 1.0))
+    sharp = _laplacian_sharpness(bgr_img, face_row)
+    yr = _yaw_ratio(face_row)
+    return score * math.sqrt(area) * (0.5 + 0.5 * min(sharp, 150.0) / 150.0) * (0.5 + 0.5 * yr)
 
 
 def save_thumbnail(path: str, media_type: str, bgr_frame: Optional[np.ndarray] = None) -> str:
@@ -201,70 +266,105 @@ def save_thumbnail(path: str, media_type: str, bgr_frame: Optional[np.ndarray] =
     return ""
 
 
+def _average_linkage(sim_matrix: np.ndarray, threshold: float) -> list[list[int]]:
+    n = sim_matrix.shape[0]
+    if n == 0:
+        return []
+    if n == 1:
+        return [[0]]
+
+    sum_sim = sim_matrix.astype(np.float64).copy()
+    np.fill_diagonal(sum_sim, 0.0)
+    size = np.ones(n, dtype=np.float64)
+    active = np.ones(n, dtype=bool)
+    members: list[list[int]] = [[i] for i in range(n)]
+
+    while True:
+        denom = size[:, None] * size[None, :]
+        avg_sim = np.where(denom > 0, sum_sim / np.maximum(denom, 1.0), -np.inf)
+        np.fill_diagonal(avg_sim, -np.inf)
+        avg_sim[~active, :] = -np.inf
+        avg_sim[:, ~active] = -np.inf
+
+        flat_idx = int(np.argmax(avg_sim))
+        a, b = divmod(flat_idx, n)
+        best_sim = float(avg_sim[a, b])
+        if best_sim < threshold or a == b or not active[a] or not active[b]:
+            break
+
+        members[a].extend(members[b])
+        members[b] = []
+        active[b] = False
+
+        sum_sim[a, :] = sum_sim[a, :] + sum_sim[b, :]
+        sum_sim[:, a] = sum_sim[a, :]
+        sum_sim[a, a] = 0.0
+        size[a] = size[a] + size[b]
+
+    return [members[i] for i in range(n) if active[i] and members[i]]
+
+
 class FaceEngine:
     def __init__(self):
-        self._detector = None
+        self._detector: Optional[SCRFD] = None
         self._arcface_session: Optional[ort.InferenceSession] = None
         self._arcface_input_name: str = ""
+        self.provider: str = "CPUExecutionProvider"
+        self._batch_supported: bool = True
         self._loaded = False
 
     def load(self, progress_cb: Optional[Callable[[str], None]] = None):
         if self._loaded:
             return
         paths = ensure_models(progress_cb=progress_cb)
-        self._detector = cv2.FaceDetectorYN.create(
-            str(paths["yunet"]),
-            "",
-            (320, 320),
-            score_threshold=0.75,
-            nms_threshold=0.3,
-            top_k=50,
-        )
-        # Khoi tao ONNX Runtime cho ArcFace ResNet50 (512 chieu)
-        providers = ["CUDAExecutionProvider", "CPUExecutionProvider"]
-        avail = ort.get_available_providers()
-        use_providers = [p for p in providers if p in avail] or ["CPUExecutionProvider"]
-        sess_opts = ort.SessionOptions()
-        sess_opts.intra_op_num_threads = max(1, (os.cpu_count() or 4) // 2)
-        self._arcface_session = ort.InferenceSession(
-            str(paths["arcface"]),
-            sess_options=sess_opts,
-            providers=use_providers,
-        )
+        scrfd_sess = _make_session(paths["scrfd"])
+        self._detector = SCRFD(scrfd_sess)
+
+        self._arcface_session = _make_session(paths["arcface"])
         self._arcface_input_name = self._arcface_session.get_inputs()[0].name
+        provs = self._arcface_session.get_providers()
+        self.provider = provs[0] if provs else "CPUExecutionProvider"
         self._loaded = True
 
-    def _detect_faces(self, bgr_img: np.ndarray, score_threshold: float = 0.80) -> np.ndarray:
-        h, w = bgr_img.shape[:2]
-        self._detector.setInputSize((w, h))
-        self._detector.setScoreThreshold(score_threshold)
-        _, faces = self._detector.detect(bgr_img)
-        if faces is None or len(faces) == 0:
-            return np.empty((0, 15), dtype=np.float32)
-        return faces
-
     def _extract_embedding(self, bgr_img: np.ndarray, face_row: np.ndarray) -> Optional[np.ndarray]:
-        aligned = _align_face_112(bgr_img, face_row)
-        if aligned is None:
-            return None
-        # Chuan hoa theo chuan InsightFace ArcFace: RGB, (pixel - 127.5) / 127.5, NCHW float32
-        rgb = cv2.cvtColor(aligned, cv2.COLOR_BGR2RGB).astype(np.float32)
-        rgb = (rgb - 127.5) / 127.5
-        blob = np.transpose(rgb, (2, 0, 1))[np.newaxis, :, :, :]
-        outputs = self._arcface_session.run(None, {self._arcface_input_name: blob})
-        vec = outputs[0].flatten().astype(np.float32)
+        kps = face_row[4:14].reshape(5, 2).astype(np.float32)
+        M = _umeyama(kps, ARCFACE_DST)
+        aligned = cv2.warpAffine(bgr_img, M, (112, 112), flags=cv2.INTER_LINEAR, borderValue=0)
+        flipped = cv2.flip(aligned, 1)
+
+        def _prep(img: np.ndarray) -> np.ndarray:
+            rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB).astype(np.float32)
+            rgb = (rgb - 127.5) / 127.5
+            return np.transpose(rgb, (2, 0, 1))
+
+        batch = np.stack([_prep(aligned), _prep(flipped)], axis=0)
+        if self._batch_supported:
+            try:
+                outs = self._arcface_session.run(None, {self._arcface_input_name: batch})[0]
+                vec = (outs[0] + outs[1]).flatten().astype(np.float32)
+            except Exception:
+                self._batch_supported = False
+                out1 = self._arcface_session.run(None, {self._arcface_input_name: batch[:1]})[0]
+                out2 = self._arcface_session.run(None, {self._arcface_input_name: batch[1:]})[0]
+                vec = (out1[0] + out2[0]).flatten().astype(np.float32)
+        else:
+            out1 = self._arcface_session.run(None, {self._arcface_input_name: batch[:1]})[0]
+            out2 = self._arcface_session.run(None, {self._arcface_input_name: batch[1:]})[0]
+            vec = (out1[0] + out2[0]).flatten().astype(np.float32)
+
         norm = float(np.linalg.norm(vec))
         if norm <= 1e-6:
             return None
         return vec / norm
 
-    def analyze_image(self, path: str, min_confidence: float = 0.80, min_sharpness: float = 28.0) -> dict[str, Any]:
+    def analyze_image(self, path: str, min_confidence: float = 0.5) -> dict[str, Any]:
         bgr = _load_image_bgr(path)
         if bgr is None:
             return {
                 "status": "dont_sure",
                 "reason": "Khong the doc file anh (file hong hoac dinh dang la)",
                 "embedding": None,
+                "frame_embeddings": None,
                 "confidence": 0.0,
                 "face_count": 0,
                 "avatar": "",
@@ -273,65 +373,45 @@ class FaceEngine:
 
         thumb_id = save_thumbnail(path, "image", bgr)
         resized = _resize_for_detection(bgr, max_side=1280)
-        faces = self._detect_faces(resized, score_threshold=min_confidence)
+        faces = self._detector.detect(resized, thresh=min_confidence)
+        sig_faces = _filter_significant_faces(faces, min_confidence)
 
-        # Loc bo cac face qua nho (nhieu nen) duoi 36px
-        valid_faces = [f for f in faces if f[2] >= 36 and f[3] >= 36]
-
-        if len(valid_faces) == 0:
+        if len(sig_faces) == 0:
             return {
                 "status": "dont_sure",
-                "reason": "Khong tim thay khuon mat ro rang trong anh",
+                "reason": "Khong tim thay khuon mat",
                 "embedding": None,
+                "frame_embeddings": None,
                 "confidence": 0.0,
                 "face_count": 0,
                 "avatar": "",
                 "thumb_id": thumb_id,
             }
 
-        if len(valid_faces) >= 2:
-            return {
-                "status": "dont_sure",
-                "reason": f"Anh co nhieu nguoi ({len(valid_faces)} khuon mat)",
-                "embedding": None,
-                "confidence": float(max(f[14] for f in valid_faces)),
-                "face_count": len(valid_faces),
-                "avatar": "",
-                "thumb_id": thumb_id,
-            }
+        if len(sig_faces) >= 2:
+            a0 = float(sig_faces[0][2] * sig_faces[0][3])
+            a1 = float(sig_faces[1][2] * sig_faces[1][3])
+            if a1 >= 0.40 * a0:
+                return {
+                    "status": "dont_sure",
+                    "reason": f"Anh co nhieu nguoi ({len(sig_faces)} khuon mat)",
+                    "embedding": None,
+                    "frame_embeddings": None,
+                    "confidence": float(max(f[14] for f in sig_faces)),
+                    "face_count": len(sig_faces),
+                    "avatar": "",
+                    "thumb_id": thumb_id,
+                }
 
-        face = valid_faces[0]
+        face = sig_faces[0]
         conf = float(face[14])
-        frontal = _frontalness_score(face)
-        if frontal <= 0.0:
-            return {
-                "status": "dont_sure",
-                "reason": "Khuon mat quay ngang qua manh hoac bi che khuat",
-                "embedding": None,
-                "confidence": conf,
-                "face_count": 1,
-                "avatar": _crop_face_avatar(resized, face),
-                "thumb_id": thumb_id,
-            }
-
-        sharpness = _laplacian_sharpness(resized, face)
-        if sharpness < min_sharpness:
-            return {
-                "status": "dont_sure",
-                "reason": f"Khuon mat bi mo (do net {sharpness:.0f} < {min_sharpness:.0f})",
-                "embedding": None,
-                "confidence": conf,
-                "face_count": 1,
-                "avatar": _crop_face_avatar(resized, face),
-                "thumb_id": thumb_id,
-            }
-
         emb = self._extract_embedding(resized, face)
         if emb is None:
             return {
                 "status": "dont_sure",
                 "reason": "Khong the trich xuat dac trung khuon mat",
                 "embedding": None,
+                "frame_embeddings": None,
                 "confidence": conf,
                 "face_count": 1,
                 "avatar": _crop_face_avatar(resized, face),
@@ -343,6 +423,7 @@ class FaceEngine:
             "status": "ok",
             "reason": "",
             "embedding": emb,
+            "frame_embeddings": emb[None, :].astype(np.float32),
             "confidence": conf,
             "face_count": 1,
             "avatar": avatar,
@@ -352,9 +433,8 @@ class FaceEngine:
     def analyze_video(
         self,
         path: str,
-        min_confidence: float = 0.80,
-        min_sharpness: float = 22.0,
-        max_samples: int = 16,
+        min_confidence: float = 0.5,
+        max_samples: int = 24,
     ) -> dict[str, Any]:
         cap = cv2.VideoCapture(path)
         if not cap.isOpened():
@@ -362,6 +442,7 @@ class FaceEngine:
                 "status": "dont_sure",
                 "reason": "Khong the mo file video",
                 "embedding": None,
+                "frame_embeddings": None,
                 "confidence": 0.0,
                 "face_count": 0,
                 "avatar": "",
@@ -369,118 +450,137 @@ class FaceEngine:
             }
 
         total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
-        fps = float(cap.get(cv2.CAP_PROP_FPS) or 25.0)
+        # Luu tung phat hien: (frame_idx, emb, quality, area, face_row)
+        detections: list[tuple[int, np.ndarray, float, float, np.ndarray]] = []
+        best_frame = None
+        best_frame_q = -1.0
+        fallback_frame = None
+
         if total_frames <= 0:
-            indices = list(range(0, 180, 12))
+            # Doc tuan tu, lay moi 10 frame trong 240 frame dau
+            f_idx = 0
+            while f_idx < 240:
+                ok, frame = cap.read()
+                if not ok or frame is None:
+                    break
+                if fallback_frame is None:
+                    fallback_frame = frame
+                if f_idx % 10 == 0:
+                    resized = _resize_for_detection(frame, max_side=1280)
+                    faces = self._detector.detect(resized, thresh=min_confidence)
+                    sig_faces = _filter_significant_faces(faces, min_confidence)[:3]
+                    for face in sig_faces:
+                        emb = self._extract_embedding(resized, face)
+                        if emb is None:
+                            continue
+                        q = _face_quality(resized, face)
+                        area = float(face[2] * face[3])
+                        detections.append((f_idx, emb, q, area, face))
+                        if q > best_frame_q:
+                            best_frame_q = q
+                            best_frame = resized
+                f_idx += 1
         else:
-            duration = total_frames / max(fps, 1.0)
-            step_count = min(max_samples, max(6, int(duration / 1.0) + 2))
-            step_count = min(step_count, max_samples, total_frames)
-            # Bo qua 5% dau va cuoi video (thuong mo hoac chuyen canh)
-            start_f = int(total_frames * 0.05) if total_frames > 20 else 0
-            end_f = int(total_frames * 0.95) if total_frames > 20 else max(0, total_frames - 1)
+            start_f = int(total_frames * 0.03) if total_frames > 20 else 0
+            end_f = int(total_frames * 0.97) if total_frames > 20 else max(0, total_frames - 1)
+            step_count = min(max_samples, total_frames)
             indices = sorted(set(np.linspace(start_f, max(start_f, end_f), num=step_count, dtype=int).tolist()))
-
-        # Luu cac ung vien khung hinh tot nhat: (quality_score, emb, conf, avatar, frame)
-        candidates: list[tuple[float, np.ndarray, float, str, np.ndarray]] = []
-        poster_frame = None
-        multi_face_detected = False
-        max_faces_in_frame = 0
-
-        for idx in indices:
-            cap.set(cv2.CAP_PROP_POS_FRAMES, idx)
-            ok, frame = cap.read()
-            if not ok or frame is None:
-                continue
-            if poster_frame is None:
-                poster_frame = frame
-
-            resized = _resize_for_detection(frame, max_side=960)
-            faces = self._detect_faces(resized, score_threshold=min_confidence)
-            valid_faces = [f for f in faces if f[2] >= 36 and f[3] >= 36]
-            max_faces_in_frame = max(max_faces_in_frame, len(valid_faces))
-
-            if len(valid_faces) >= 2:
-                multi_face_detected = True
-                break
-
-            if len(valid_faces) == 1:
-                face = valid_faces[0]
-                frontal = _frontalness_score(face)
-                if frontal <= 0.0:
+            for f_idx in indices:
+                cap.set(cv2.CAP_PROP_POS_FRAMES, f_idx)
+                ok, frame = cap.read()
+                if not ok or frame is None:
                     continue
-                sharp = _laplacian_sharpness(resized, face)
-                if sharp < min_sharpness:
-                    continue
-                emb = self._extract_embedding(resized, face)
-                if emb is None:
-                    continue
-                face_area = float(face[2] * face[3])
-                quality = float(face[14]) * frontal * min(sharp, 180.0) * math.sqrt(min(face_area, 90000.0))
-                avatar = _crop_face_avatar(resized, face)
-                candidates.append((quality, emb, float(face[14]), avatar, frame))
+                if fallback_frame is None:
+                    fallback_frame = frame
+                resized = _resize_for_detection(frame, max_side=1280)
+                faces = self._detector.detect(resized, thresh=min_confidence)
+                sig_faces = _filter_significant_faces(faces, min_confidence)[:3]
+                for face in sig_faces:
+                    emb = self._extract_embedding(resized, face)
+                    if emb is None:
+                        continue
+                    q = _face_quality(resized, face)
+                    area = float(face[2] * face[3])
+                    detections.append((f_idx, emb, q, area, face))
+                    if q > best_frame_q:
+                        best_frame_q = q
+                        best_frame = resized
 
         cap.release()
 
-        if candidates:
-            candidates.sort(key=lambda x: x[0], reverse=True)
-            poster_frame = candidates[0][4]
-
-        thumb_id = save_thumbnail(path, "video", poster_frame)
-
-        if multi_face_detected:
+        if len(detections) == 0:
+            thumb_id = save_thumbnail(path, "video", fallback_frame)
             return {
                 "status": "dont_sure",
-                "reason": f"Video co nhieu nguoi trong cung khung hinh ({max_faces_in_frame} khuon mat)",
+                "reason": "Khong tim thay khuon mat trong video",
                 "embedding": None,
-                "confidence": 0.0,
-                "face_count": max_faces_in_frame,
-                "avatar": "",
-                "thumb_id": thumb_id,
-            }
-
-        if len(candidates) == 0:
-            return {
-                "status": "dont_sure",
-                "reason": "Khong tim thay khuon mat nhin thang va ro net trong video",
-                "embedding": None,
+                "frame_embeddings": None,
                 "confidence": 0.0,
                 "face_count": 0,
                 "avatar": "",
                 "thumb_id": thumb_id,
             }
 
-        # Chi lay toi da 5 khung hinh ro va nhin thang nhat cua video
-        top_cands = candidates[:5]
-        top_embs = [c[1] for c in top_cands]
-        best_avatar = top_cands[0][3]
-        best_conf = top_cands[0][2]
+        # Gom cac phat hien trong cung 1 video bang average-linkage nguong 0.35
+        embs = np.stack([d[1] for d in detections], axis=0).astype(np.float32)
+        sim_mat = embs @ embs.T
+        clusters = _average_linkage(sim_mat, threshold=0.35)
 
-        # Kiem tra tinh dong nhat trong cung video (neu co 2 nguoi o 2 canh khac nhau -> DontSure)
-        if len(top_embs) >= 2:
-            mat = np.stack(top_embs, axis=0)
-            sim_mat = mat @ mat.T
-            if float(sim_mat.min()) < 0.30:
-                return {
-                    "status": "dont_sure",
-                    "reason": "Video co dau hieu xuat hien nhieu nguoi o cac canh khac nhau",
-                    "embedding": None,
-                    "confidence": float(sim_mat.min()),
-                    "face_count": 2,
-                    "avatar": best_avatar,
-                    "thumb_id": thumb_id,
-                }
+        def _cluster_rank(cl: list[int]) -> tuple[int, float]:
+            unique_frames = len({detections[i][0] for i in cl})
+            total_q = sum(detections[i][2] for i in cl)
+            return (unique_frames, total_q)
 
-        mean_emb = np.mean(np.stack(top_embs, axis=0), axis=0)
+        clusters.sort(key=_cluster_rank, reverse=True)
+        main_cl = clusters[0]
+        total_face_frames = len({d[0] for d in detections})
+        main_median_area = float(np.median([detections[i][3] for i in main_cl]))
+
+        # Kiem tra xem co nguoi thu 2 that su hay khong
+        multi_person = False
+        for other in clusters[1:]:
+            other_frames = len({detections[i][0] for i in other})
+            other_median_area = float(np.median([detections[i][3] for i in other]))
+            if (
+                other_frames >= 3
+                and other_frames >= 0.25 * total_face_frames
+                and other_median_area >= 0.50 * main_median_area
+            ):
+                multi_person = True
+                break
+
+        # Chon avatar va poster tu mat tot nhat cua cum chinh
+        main_sorted = sorted(main_cl, key=lambda i: detections[i][2], reverse=True)
+        best_det = detections[main_sorted[0]]
+        poster_src = best_frame if best_frame is not None else fallback_frame
+        thumb_id = save_thumbnail(path, "video", poster_src)
+        best_avatar = _crop_face_avatar(best_frame, best_det[4]) if best_frame is not None else ""
+
+        if multi_person:
+            return {
+                "status": "dont_sure",
+                "reason": "Video co nhieu nguoi (2+ danh tinh)",
+                "embedding": None,
+                "frame_embeddings": None,
+                "confidence": float(best_det[4][14]),
+                "face_count": len(clusters),
+                "avatar": best_avatar,
+                "thumb_id": thumb_id,
+            }
+
+        top_indices = main_sorted[:8]
+        frame_embs = np.stack([detections[i][1] for i in top_indices], axis=0).astype(np.float32)
+        mean_emb = np.mean(frame_embs, axis=0)
         norm = float(np.linalg.norm(mean_emb))
-        if norm > 0:
-            mean_emb = mean_emb / norm
+        if norm > 1e-6:
+            mean_emb = (mean_emb / norm).astype(np.float32)
 
         return {
             "status": "ok",
             "reason": "",
             "embedding": mean_emb,
-            "confidence": best_conf,
+            "frame_embeddings": frame_embs,
+            "confidence": float(best_det[4][14]),
             "face_count": 1,
             "avatar": best_avatar,
             "thumb_id": thumb_id,
@@ -520,52 +620,62 @@ def discover_media_files(source_dir: str) -> list[dict[str, Any]]:
     return files
 
 
-def cluster_items(items: list[dict[str, Any]], similarity_threshold: float = 0.46) -> list[dict[str, Any]]:
+def _compute_item_sim_matrix(valid_items: list[dict[str, Any]]) -> np.ndarray:
+    n = len(valid_items)
+    if n == 0:
+        return np.empty((0, 0), dtype=np.float32)
+
+    protos = np.stack([np.asarray(it["embedding"], dtype=np.float32) for it in valid_items], axis=0)
+    proto_sim = protos @ protos.T
+
+    # Ghep tat ca frame_embeddings thanh 1 ma tran F de tinh F @ F.T mot lan
+    all_frames: list[np.ndarray] = []
+    slices: list[tuple[int, int]] = []
+    cursor = 0
+    for it in valid_items:
+        fe = it.get("frame_embeddings")
+        if fe is None or len(fe) == 0:
+            arr = np.asarray(it["embedding"], dtype=np.float32)[None, :]
+        else:
+            arr = np.asarray(fe, dtype=np.float32)
+            if arr.ndim == 1:
+                arr = arr[None, :]
+        all_frames.append(arr)
+        slices.append((cursor, cursor + arr.shape[0]))
+        cursor += arr.shape[0]
+
+    F = np.concatenate(all_frames, axis=0)
+    frame_sim = F @ F.T
+
+    S = np.eye(n, dtype=np.float32)
+    for i in range(n):
+        s_i, e_i = slices[i]
+        for j in range(i + 1, n):
+            s_j, e_j = slices[j]
+            sub = frame_sim[s_i:e_i, s_j:e_j].ravel()
+            k = min(3, sub.size)
+            if k == sub.size:
+                top_mean = float(sub.mean())
+            else:
+                top_vals = np.partition(sub, -k)[-k:]
+                top_mean = float(top_vals.mean())
+            val = 0.6 * float(proto_sim[i, j]) + 0.4 * top_mean
+            S[i, j] = val
+            S[j, i] = val
+    return S
+
+
+def cluster_items(items: list[dict[str, Any]], similarity_threshold: float = 0.40) -> list[dict[str, Any]]:
     """
-    Gom nhom bang thuat toan Complete-Linkage (Kiem tra cheo chat) tren vector ArcFace 512 chieu.
-    Hai nhom chi duoc gop khi MOI cap anh/video giua chung deu co do tuong dong >= similarity_threshold.
-    Triet tieu hoan toan hieu ung 'qua cau tuyet' hut nhieu nguoi khac nhau vao 1 folder.
+    Gom nhom bang Average-Linkage tren vector ArcFace 512-D (ket hop prototype + top-3 frame similarity)
+    va tao goi y gop nhom (merge_hints) cho cac cap folder co kha nang la cung 1 nguoi.
     """
     valid_items = [it for it in items if it.get("status") == "ok" and it.get("embedding") is not None]
     dont_sure_items = [it for it in items if it.get("status") != "ok" or it.get("embedding") is None]
 
     n = len(valid_items)
-    clusters_indices: list[list[int]] = []
-
-    if n == 1:
-        clusters_indices = [[0]]
-    elif n > 1:
-        emb_mat = np.stack([it["embedding"] for it in valid_items], axis=0).astype(np.float32)
-        sim_mat = emb_mat @ emb_mat.T
-        np.fill_diagonal(sim_mat, -np.inf)
-
-        active = [True] * n
-        members: list[list[int]] = [[i] for i in range(n)]
-
-        # Complete-Linkage agglomerative clustering (O(N^2) vectorized)
-        while True:
-            flat_idx = int(np.argmax(sim_mat))
-            a, b = divmod(flat_idx, n)
-            best_sim = float(sim_mat[a, b])
-            if best_sim < similarity_threshold or a == b or not active[a] or not active[b]:
-                break
-
-            # Gop cum b vao cum a
-            members[a].extend(members[b])
-            members[b] = []
-            active[b] = False
-
-            # Cap nhat do tuong dong min giua cum a moi va tat ca cac cum con lai
-            new_row = np.minimum(sim_mat[a, :], sim_mat[b, :])
-            sim_mat[a, :] = new_row
-            sim_mat[:, a] = new_row
-            sim_mat[a, a] = -np.inf
-
-            # Vo hieu hoa hang/cot b
-            sim_mat[b, :] = -np.inf
-            sim_mat[:, b] = -np.inf
-
-        clusters_indices = [m for i, m in enumerate(members) if active[i] and m]
+    sim_matrix = _compute_item_sim_matrix(valid_items)
+    clusters_indices = _average_linkage(sim_matrix, threshold=similarity_threshold)
 
     # Sap xep cum dong nhat len dau
     clusters_indices.sort(key=len, reverse=True)
@@ -584,9 +694,31 @@ def cluster_items(items: list[dict[str, Any]], similarity_threshold: float = 0.4
                 "name": f"Folder {idx}",
                 "is_dont_sure": False,
                 "avatar": avatar,
+                "merge_hints": [],
                 "items": [_serialize_item(it) for it in cl_items],
             }
         )
+
+    # Tinh goi y gop cho cac cap folder co average similarity trong [threshold - 0.12, threshold)
+    m = len(clusters_indices)
+    if m > 1 and n > 1:
+        hint_low = similarity_threshold - 0.12
+        pair_hints: list[tuple[float, int, int]] = []
+        for i in range(m):
+            idx_i = clusters_indices[i]
+            for j in range(i + 1, m):
+                idx_j = clusters_indices[j]
+                avg_pair_sim = float(sim_matrix[np.ix_(idx_i, idx_j)].mean())
+                if hint_low <= avg_pair_sim < similarity_threshold:
+                    pair_hints.append((avg_pair_sim, i, j))
+
+        pair_hints.sort(key=lambda x: x[0], reverse=True)
+        for score, i, j in pair_hints[:20]:
+            s_val = round(score, 2)
+            gi = result_groups[i]
+            gj = result_groups[j]
+            gi["merge_hints"].append({"group_id": gj["id"], "name": gj["name"], "score": s_val})
+            gj["merge_hints"].append({"group_id": gi["id"], "name": gi["name"], "score": s_val})
 
     result_groups.append(
         {
@@ -594,6 +726,7 @@ def cluster_items(items: list[dict[str, Any]], similarity_threshold: float = 0.4
             "name": "DontSure",
             "is_dont_sure": True,
             "avatar": "",
+            "merge_hints": [],
             "items": [_serialize_item(it) for it in dont_sure_items],
         }
     )

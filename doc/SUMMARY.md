@@ -29,11 +29,12 @@ SortFace la ung dung Desktop (Electron + React + Python FastAPI chay local) dung
   - `rules/code-rules.md`: Chuan kien truc, UI/UX va xu ly file an toan.
 - `backend/`
   - `main.py`: FastAPI server (port `8765`), cung cap API quet nen (`/api/scan/start`, `/api/scan/status/{job_id}`, `/api/scan/cancel/{job_id}`), gom lai tuc thi (`/api/session/recluster`), luu & khoi phuc phien gan nhat (`/api/session/latest` GET/POST), phat media & anh thu nho (`/api/media/file`, `/api/media/thumb/{thumb_id}`), thuc thi Move (`/api/execute/move`), lich su & Undo (`/api/history`, `/api/history/{tx_id}/undo`), mo Windows Explorer (`/api/open-folder`).
-  - `services/model_manager.py`: Tu dong tai va kiem tra 2 mo hinh ONNX (`face_detection_yunet_2023mar.onnx` va `w600k_r50.onnx` - ArcFace ResNet50 512 chieu) vao `backend/models/`.
-  - `services/face_engine.py`: Nhan dien khuon mat (OpenCV YuNet 5-point landmarks + ArcFace ResNet50 512-D qua ONNX Runtime), loc goc mat nhin thang (frontalness), loc mo bang Laplacian, chon top 5 khung hinh sach nhat trong video, va gom nhom bang **Complete-Linkage (Kiem tra cheo chat)** triet tieu hieu ung qua cau tuyet (nguong mac dinh `0.46`, dai thanh truot `0.34 - 0.68`).
+  - `services/model_manager.py`: Tu dong tai va kiem tra 2 mo hinh ONNX (`det_10g.onnx` - SCRFD 10G va `w600k_r50.onnx` - ArcFace ResNet50 512 chieu) vao `backend/models/`.
+  - `services/face_engine.py`: Engine v3 su dung SCRFD 10G + can chinh Umeyama chuan InsightFace + ArcFace ResNet50 512-D (ket hop lat anh flip TTA, tang toc GPU qua `onnxruntime-directml`), bo loc noi long giu mat nghieng/mo, theo doi danh tinh xuyen suot video (gom nhom 24 frame trong video, chi tinh nhieu nguoi khi nguoi thu 2 xuat hien >= 3 frame, >= 25% so frame co mat va >= 50% dien tich), va gom nhom bang **Average-Linkage** ket hop prototype + top-3 frame similarity (nguong mac dinh `0.40`, dai thanh truot `0.25 - 0.60`), kem tao `merge_hints` (goi y gop folder).
   - `services/file_ops.py`: Thuc thi Move an toan, luu lich su va Undo.
-  - `services/session_store.py`: Doc/ghi atomic phien lam viec gan nhat (`backend/data/last_session.json`) va du lieu raw scan + vector embedding (`last_scan_raw.json`, `last_scan_embeddings.npz`).
-  - `test_smoke.py`: Bo kiem thu tu dong end-to-end (bao gom ca test luu/khoi phuc phien & recluster sau khoi dong lai).
+  - `services/session_store.py`: Doc/ghi atomic phien lam viec gan nhat (`backend/data/last_session.json`, `engine_version: 3`) va du lieu raw scan + vector embedding + frame_embeddings (`last_scan_raw.json`, `last_scan_embeddings.npz`).
+  - `test_smoke.py`: Bo kiem thu tu dong end-to-end (bao gom Average-Linkage, Move/Undo, luu/khoi phuc phien & recluster sau khoi dong lai).
+  - `test_accuracy.py`: Bo kiem thu do chinh xac phan biet khuon mat qua cac bien the (lat ngang, tang sang, xoay 15 do, nen JPEG) va kiem tra toc do tren DirectML/CPU.
 - `frontend/`
   - `src/App.jsx`: Giao dien 3 khung co the keo gian do rong (`resizer`) + Responsive (< 980px chuyen thanh thanh chon khung), ho tro keo tha file, xac nhan 2 lan, phim tat, tu dong luu va khoi phuc phien gan nhat.
   - `src/api/client.js`: Client goi FastAPI (`getLatestSession`, `saveLatestSession`, ...).
@@ -49,9 +50,9 @@ SortFace la ung dung Desktop (Electron + React + Python FastAPI chay local) dung
 
 ## 3. Cach chay & Kiem thu
 - Chay ung dung Electron: bam dup `start-sortface.bat` hoac chay `npm start`.
-- Chay kiem thu Backend: `.\.venv\Scripts\python.exe backend\test_smoke.py`.
+- Chay kiem thu Backend: `.\.venv\Scripts\python.exe backend\test_smoke.py` va `.\.venv\Scripts\python.exe backend\test_accuracy.py`.
 - Build giao dien: `npm run build:frontend`.
 
 ## 4. Trang thai hien tai
-- Phien ban 2.1: Da bo sung luu giu Data Input & phien lam viec gan nhat qua tat/mo app (`session_store.py` + `GET/POST /api/session/latest` + auto-hydrate/auto-save tren `App.jsx`); tao thu muc `doc/` (chua `SUMMARY.md`) va `doc/4Note/` (`concepts.md`, `dev_notes.md`, `pipeline-drawio.txt`, `project_map.md`); cap nhat Quy tac tren UI, build Frontend va kiem thu Backend pass toan bo.
+- Phien ban 3.0: Da nang cap nhan dien len SCRFD 10G + can chinh Umeyama + ArcFace R50 512-D (flip TTA, chay GPU DirectML), noi long bo loc de giam bo sot video 1 nguoi, theo doi danh tinh trong video, gom nhom Average-Linkage (mac dinh `0.40`), bo sung "Goi y gop" tren giao dien, them `test_accuracy.py`, cap nhat Quy tac UI, build Frontend va kiem thu pass toan bo.
 
